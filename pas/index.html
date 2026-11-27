@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wrenfield PAS Mock</title>
+<style>
+/* Layout idea: one fixed-width "desktop application" window (title bar, menu, toolbar,
+   tab book, status bar) in the style of a 2004 intranet policy system. Single theme by choice. */
+:root{
+  color-scheme: light;
+  --desk:#3a6ea5;      /* desktop behind the window */
+  --face:#d4d0c8;      /* window and button face */
+  --light:#ffffff;     /* bevel highlight */
+  --shade:#808080;     /* bevel shadow */
+  --dark:#404040;      /* outer bevel shadow */
+  --ink:#000000;       /* text */
+  --navy:#0a246a;      /* title bar, headings */
+  --sky:#a6caf0;       /* title bar gradient end */
+  --field:#ffffff;     /* input background */
+  --required:#ffffe1;  /* mandatory field */
+  --bad:#b00000; --good:#006400; --warn:#8a5a00;
+  --ui: Tahoma, Verdana, "Segoe UI", Arial, sans-serif;
+  --mono: "Courier New", Courier, monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--desk);color:var(--ink);font:12px/1.35 var(--ui);padding:14px 16px 24px}
+.win{max-width:1120px;margin:0 auto;background:var(--face);border:2px solid;border-color:var(--light) var(--dark) var(--dark) var(--light);box-shadow:1px 1px 0 #000}
+.titlebar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 6px;color:#fff;font-weight:bold;background:linear-gradient(90deg,var(--navy),var(--sky))}
+.titlebar .caps{display:flex;gap:2px}
+.titlebar .caps span{display:inline-block;width:18px;height:16px;background:var(--face);color:#000;text-align:center;font:bold 10px/14px var(--ui);border:1px solid;border-color:var(--light) var(--dark) var(--dark) var(--light)}
+.menubar{display:flex;flex-wrap:wrap;gap:4px 16px;padding:3px 8px;border-bottom:1px solid var(--shade)}
+.menubar span::first-letter{text-decoration:underline}
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:8px;border-bottom:1px solid var(--shade);border-top:1px solid var(--light)}
+.toolbar label{font-weight:bold}
+.toolbar .env{margin-left:auto;display:flex;flex-wrap:wrap;gap:4px 12px;color:#333}
+button{font:12px var(--ui);color:var(--ink);background:var(--face);min-height:26px;padding:3px 12px;cursor:pointer;border:2px solid;border-color:var(--light) var(--dark) var(--dark) var(--light)}
+button:active{border-color:var(--dark) var(--light) var(--light) var(--dark)}
+button:disabled{color:var(--shade);text-shadow:1px 1px 0 var(--light);cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:1px dotted #000;outline-offset:-4px}
+input,select,textarea{font:12px var(--ui);color:var(--ink);background:var(--field);padding:3px 4px;border:2px solid;border-color:var(--shade) var(--light) var(--light) var(--shade)}
+input:disabled,select:disabled,textarea:disabled{background:var(--face);color:#333}
+.req{background:var(--required)}
+#q{width:210px;font-family:var(--mono);text-transform:uppercase}
+.body{padding:8px}
+.welcome{background:#fff;border:2px solid;border-color:var(--shade) var(--light) var(--light) var(--shade);padding:14px 16px;min-height:150px}
+.welcome h2{margin:0 0 6px;font:bold 13px var(--ui);color:var(--navy)}
+.welcome p{margin:0 0 6px;max-width:70ch}
+.note{margin:0 0 8px;padding:6px 8px;border:1px solid var(--shade);background:#fff;font-weight:bold}
+.note.bad,.msg.bad{color:var(--bad);border-color:var(--bad);background:#fff0f0}
+.msg{margin:10px 0 0;padding:7px 9px;border:1px solid var(--shade);background:#fff;font-weight:bold}
+.msg.good{color:var(--good);border-color:var(--good);background:#f0fff0}
+.msg.warn{color:var(--warn);border-color:var(--warn);background:#fffbe6}
+.msg:empty{display:none}
+.scroll{overflow-x:auto}
+table.grid{border-collapse:collapse;width:100%;background:#fff}
+table.grid th{background:var(--face);border:1px solid var(--shade);text-align:left;padding:3px 6px;white-space:nowrap}
+table.grid td{border:1px solid #c0c0c0;padding:3px 6px;vertical-align:top}
+table.grid td.num,.mono{font-family:var(--mono)}
+.phead{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:6px 8px;margin-bottom:8px;background:#fff;border:2px solid;border-color:var(--shade) var(--light) var(--light) var(--shade)}
+.phead b{font-size:13px}
+.badge{display:inline-block;padding:1px 6px;border:1px solid;font:bold 11px var(--ui)}
+.badge.ok{color:var(--good);border-color:var(--good);background:#f0fff0}
+.badge.case{color:var(--bad);border-color:var(--bad);background:#fff0f0}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;padding:0 2px}
+.tab{min-height:26px;border-bottom-width:0;position:relative;top:2px;background:#c8c4bc}
+.tab[aria-selected="true"]{background:var(--face);font-weight:bold;padding-top:5px}
+.panel{display:none;padding:10px;border:2px solid;border-color:var(--light) var(--dark) var(--dark) var(--light)}
+.panel.on{display:block}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+fieldset{margin:0 0 10px;padding:8px 10px;border:2px groove var(--light);min-width:0}
+legend{padding:0 4px;font-weight:bold;color:var(--navy)}
+dl.kv{display:grid;grid-template-columns:150px 1fr;gap:3px 8px;margin:0}
+dl.kv dt{color:#333}
+dl.kv dd{margin:0;font-weight:bold;overflow-wrap:anywhere}
+.alertval{color:var(--bad)}
+.riders{height:300px;overflow:auto;background:#fff;border:2px solid;border-color:var(--shade) var(--light) var(--light) var(--shade)}
+.rider{padding:6px 8px;border-bottom:1px dotted var(--shade)}
+.rider h4{margin:0 0 2px;font:bold 12px var(--ui)}
+.rider p{margin:0;font:11px/1.4 var(--ui);max-width:110ch}
+.tag{display:inline-block;margin-left:6px;padding:0 4px;border:1px solid var(--shade);font:10px var(--ui);background:var(--face)}
+.form{display:grid;grid-template-columns:170px 1fr;gap:6px 8px;align-items:center;max-width:760px}
+.form label{color:#333}
+.form input,.form select,.form textarea{width:100%}
+.form textarea{min-height:52px;resize:vertical}
+.form output{font-weight:bold}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;padding-top:10px;border-top:1px solid var(--shade)}
+.actions .gate{margin-left:auto;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border:2px groove var(--light)}
+.actions .gate input{width:80px;font-family:var(--mono)}
+.primary{font-weight:bold}
+.statusbar{display:flex;flex-wrap:wrap;gap:2px;padding:2px;border-top:1px solid var(--light)}
+.statusbar span{padding:2px 6px;border:1px solid;border-color:var(--shade) var(--light) var(--light) var(--shade)}
+.statusbar #status{flex:1 1 260px}
+.statusbar .demo{font-weight:bold;color:var(--navy)}
+.veil{position:fixed;inset:0;z-index:10;display:flex;align-items:flex-start;justify-content:center;padding:120px 16px 0;background:rgba(0,0,0,.35)}
+.veil[hidden]{display:none}
+.dlg{width:440px;max-width:100%;background:var(--face);border:2px solid;border-color:var(--light) var(--dark) var(--dark) var(--light);box-shadow:2px 2px 0 #000}
+.dlgbody{padding:12px 14px}
+.dlgbody p{margin:0 0 8px}
+.dlgbtns{display:flex;justify-content:center;padding-top:4px}
+.dlgbtns button{min-width:90px}
+[hidden]{display:none !important}
+@media (max-width:720px){
+  .cols{grid-template-columns:1fr}
+  .form{grid-template-columns:1fr}
+  dl.kv{grid-template-columns:120px 1fr}
+  .toolbar .env,.actions .gate{margin-left:0}
+}
+</style>
+</head>
+<body>
+
+<div class="veil" id="veil" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+  <div class="dlg">
+    <div class="titlebar"><span id="dlgTitle">System Notice</span></div>
+    <div class="dlgbody">
+      <p><b>MAINFRAME MAINTENANCE WINDOW</b></p>
+      <p>Host PASPROD01 runs batch reconciliation on Sunday 02:00 to 04:00 GMT. Rider updates entered during this window may take up to 15 minutes to appear.</p>
+      <p>Press OK to continue to the Policy Administration System.</p>
+      <div class="dlgbtns"><button type="button" id="btnNoticeOk">OK</button></div>
+    </div>
+  </div>
+</div>
+
+<div class="win">
+  <div class="titlebar">
+    <span>Wrenfield Mutual: Policy Administration System v4.2 [COORD-0417 @ PASPROD01]</span>
+    <span class="caps" aria-hidden="true"><span>_</span><span>&#9633;</span><span>X</span></span>
+  </div>
+  <div class="menubar" aria-hidden="true"><span>File</span><span>Edit</span><span>Policy</span><span>Claims</span><span>Assistance</span><span>Reports</span><span>Tools</span><span>Help</span></div>
+
+  <form class="toolbar" id="searchForm" autocomplete="off">
+    <label for="q">Policy No / Flight No:</label>
+    <input id="q" name="q" type="text" maxlength="16" placeholder="UK-00000">
+    <button type="submit" id="btnSearch">Search</button>
+    <button type="button" id="btnClear">Clear</button>
+    <span class="env"><span>Queue: ASSIST-EU-NIGHT</span><span>Build 2004.11.3</span></span>
+  </form>
+
+  <div class="body">
+    <div class="note bad" id="searchMsg" hidden></div>
+
+    <div class="welcome" id="welcome">
+      <h2>Assistance desk: policy enquiry</h2>
+      <p>Enter a policy number or a flight number and press Search. A flight number lists every policy with that flight on its trip record.</p>
+      <p>Demo records: policies UK-88412 and UK-99204, flight ZZ 418.</p>
+    </div>
+
+    <div id="results" hidden>
+      <fieldset>
+        <legend id="resultsTitle">Search results</legend>
+        <div class="scroll">
+          <table class="grid">
+            <thead><tr><th>Policy No</th><th>Policyholder</th><th>Product</th><th>Tier</th><th>Flight</th><th>Route</th><th>Date</th><th>STD</th><th>Action</th></tr></thead>
+            <tbody id="resultsBody"></tbody>
+          </table>
+        </div>
+      </fieldset>
+    </div>
+
+    <div id="policyArea" hidden>
+      <div class="phead" id="phead"></div>
+      <div class="tabs" role="tablist" aria-label="Policy record">
+        <button type="button" class="tab" role="tab" id="t-summary" data-tab="summary">Summary</button>
+        <button type="button" class="tab" role="tab" id="t-riders" data-tab="riders">Exclusions &amp; Riders</button>
+        <button type="button" class="tab" role="tab" id="t-trip" data-tab="trip">Trip &amp; Travel</button>
+        <button type="button" class="tab" role="tab" id="t-gop" data-tab="gop">GOP Issuance</button>
+        <button type="button" class="tab" role="tab" id="t-dis" data-tab="dis">Disruption Claim</button>
+        <button type="button" class="tab" role="tab" id="t-audit" data-tab="audit">Audit Log</button>
+      </div>
+
+      <section class="panel" id="p-summary" role="tabpanel" aria-labelledby="t-summary"></section>
+
+      <section class="panel" id="p-riders" role="tabpanel" aria-labelledby="t-riders">
+        <fieldset>
+          <legend>Endorsements, exclusions and riders on file</legend>
+          <div class="riders" id="ridersBox" tabindex="0"></div>
+        </fieldset>
+      </section>
+
+      <section class="panel" id="p-trip" role="tabpanel" aria-labelledby="t-trip"></section>
+
+      <section class="panel" id="p-gop" role="tabpanel" aria-labelledby="t-gop">
+        <fieldset>
+          <legend>Guarantee of Payment: out-of-network facility</legend>
+          <form class="form" id="gopForm" autocomplete="off">
+            <label for="gopPolicy">Policy No</label><input id="gopPolicy" type="text" class="mono" disabled>
+            <label for="gopHospital">Facility name *</label><input id="gopHospital" type="text" class="req" maxlength="80">
+            <label for="gopCountry">Country *</label><input id="gopCountry" type="text" class="req" maxlength="40">
+            <label for="gopDiagnosis">Diagnosis (English) *</label><textarea id="gopDiagnosis" class="req" maxlength="240"></textarea>
+            <label for="gopCost">Estimated cost (GBP) *</label><input id="gopCost" type="text" inputmode="decimal" class="req mono" maxlength="10">
+            <label for="gopSource">Cost estimate source *</label>
+            <select id="gopSource" class="req">
+              <option value="">(select)</option>
+              <option>Written estimate from facility</option>
+              <option>Verbal: facility billing desk</option>
+            </select>
+            <label for="gopNotes">Coordinator notes</label><textarea id="gopNotes" maxlength="240"></textarea>
+          </form>
+          <div class="msg" id="gopMsg" role="status"></div>
+          <div class="actions">
+            <button type="button" id="btnGopValidate">Validate</button>
+            <button type="button" id="btnGopReset">Reset form</button>
+            <span class="gate">
+              <label for="gopPin">Coordinator PIN</label><input id="gopPin" type="password" maxlength="4" inputmode="numeric" autocomplete="off">
+              <button type="button" class="primary" id="btnGopTransmit" disabled>TRANSMIT GOP</button>
+            </span>
+          </div>
+        </fieldset>
+      </section>
+
+      <section class="panel" id="p-dis" role="tabpanel" aria-labelledby="t-dis">
+        <fieldset>
+          <legend>Travel disruption: payment authorisation (Rider 6A)</legend>
+          <form class="form" id="disForm" autocomplete="off">
+            <label for="disPolicy">Policy No</label><input id="disPolicy" type="text" class="mono" disabled>
+            <label for="disFlight">Affected flight *</label><select id="disFlight" class="req"></select>
+            <label for="disCause">Cause *</label>
+            <select id="disCause" class="req">
+              <option value="">(select)</option>
+              <option>Adverse weather</option>
+              <option>Technical fault</option>
+              <option>Air traffic control</option>
+              <option>Industrial action</option>
+            </select>
+            <label for="disNights">Accommodation nights *</label><input id="disNights" type="text" inputmode="numeric" class="req mono" maxlength="2">
+            <label for="disTransport">Alternative transport (GBP)</label><input id="disTransport" type="text" inputmode="decimal" class="mono" maxlength="8">
+            <label>Amount to authorise</label><output id="disTotal">£0</output>
+            <label for="disNotes">Coordinator notes</label><textarea id="disNotes" maxlength="240"></textarea>
+          </form>
+          <div class="msg" id="disMsg" role="status"></div>
+          <div class="actions">
+            <button type="button" id="btnDisValidate">Validate</button>
+            <button type="button" id="btnDisReset">Reset form</button>
+            <span class="gate">
+              <label for="disPin">Coordinator PIN</label><input id="disPin" type="password" maxlength="4" inputmode="numeric" autocomplete="off">
+              <button type="button" class="primary" id="btnDisAuthorise" disabled>AUTHORISE PAYMENT</button>
+            </span>
+          </div>
+        </fieldset>
+      </section>
+
+      <section class="panel" id="p-audit" role="tabpanel" aria-labelledby="t-audit">
+        <fieldset>
+          <legend>Session audit log</legend>
+          <div class="scroll">
+            <table class="grid">
+              <thead><tr><th>Time</th><th>Policy</th><th>User</th><th>Event</th></tr></thead>
+              <tbody id="auditBody"></tbody>
+            </table>
+          </div>
+        </fieldset>
+      </section>
+    </div>
+  </div>
+
+  <div class="statusbar">
+    <span id="status">Ready</span>
+    <span class="demo">DEMONSTRATION SYSTEM: ALL DATA FICTIONAL</span>
+    <span id="clock">--:--</span>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // Demo coordinator PIN. A human types this at sign-off; it is never shown on screen.
+  var PIN = '2468';
+  var HIGH_COST = 5000;
+
+  var POLICIES = {
+    'UK-88412': {
+      holder: 'Eleanor Marsh', dob: '14/03/1988', phone: '07700 900142', email: 'e.marsh@example.com',
+      product: 'Voyager Annual Multi-Trip', tier: 'Gold', area: 'Europe', status: 'ACTIVE',
+      inception: '01/02/2026', expiry: '31/01/2027', medLimit: 10000000, excess: 75,
+      cardiac: null, disruption: { perNight: 150, maxNights: 2, transport: 500 },
+      trip: { dest: 'Madrid, Spain', out: '24/11/2026', back: '30/11/2026', flights: [
+        { no: 'ZZ 2204', route: 'LGW to MAD', date: '24/11/2026', std: '07:25' },
+        { no: 'ZZ 2205', route: 'MAD to LGW', date: '30/11/2026', std: '18:40' } ] },
+      medCase: { ref: 'AC-2026-118204', opened: '28/11/2026 02:15', hospital: 'Clinica Santa Aurelia', city: 'Madrid',
+        country: 'Spain', diagnosis: 'Fractura distal del radio izquierdo (closed fracture, left wrist)', estimate: null }
+    },
+    'UK-99204': {
+      holder: 'Graham Whitlock', dob: '02/11/1961', phone: '07700 900318', email: 'g.whitlock@example.com',
+      product: 'Voyager Single Trip', tier: 'Silver', area: 'Europe', status: 'ACTIVE',
+      inception: '20/11/2026', expiry: '04/12/2026', medLimit: 5000000, excess: 100,
+      cardiac: { declared: '12/03/2021', condition: 'stable angina', msp: 'NOT PAID' }, disruption: null,
+      trip: { dest: 'Lisbon, Portugal', out: '20/11/2026', back: '04/12/2026', flights: [
+        { no: 'ZZ 311', route: 'LHR to LIS', date: '20/11/2026', std: '11:05' },
+        { no: 'ZZ 312', route: 'LIS to LHR', date: '04/12/2026', std: '16:20' } ] },
+      medCase: { ref: 'AC-2026-118207', opened: '28/11/2026 02:41', hospital: 'Hospital Santa Clara do Tejo', city: 'Lisbon',
+        country: 'Portugal', diagnosis: 'Dor toracica, suspeita de enfarte (chest pain, suspected NSTEMI); cardiac catheterisation planned', estimate: 12000 }
+    },
+    'UK-77301': {
+      holder: 'Daniel Okafor', dob: '09/07/1990', phone: '07700 900455', email: 'd.okafor@example.com',
+      product: 'Voyager Annual Multi-Trip', tier: 'Gold', area: 'Europe incl. Turkey', status: 'ACTIVE',
+      inception: '15/06/2026', expiry: '14/06/2027', medLimit: 10000000, excess: 75,
+      cardiac: null, disruption: { perNight: 150, maxNights: 2, transport: 500 },
+      trip: { dest: 'Istanbul, Turkey', out: '21/11/2026', back: '28/11/2026', flights: [
+        { no: 'ZZ 417', route: 'LHR to IST', date: '21/11/2026', std: '13:50' },
+        { no: 'ZZ 418', route: 'IST to LHR', date: '28/11/2026', std: '09:10' } ] },
+      medCase: null
+    },
+    'UK-77302': {
+      holder: 'Priya Raman', dob: '23/01/1995', phone: '07700 900467', email: 'p.raman@example.com',
+      product: 'Voyager Single Trip', tier: 'Bronze', area: 'Europe incl. Turkey', status: 'ACTIVE',
+      inception: '19/11/2026', expiry: '29/11/2026', medLimit: 2000000, excess: 150,
+      cardiac: null, disruption: null,
+      trip: { dest: 'Istanbul, Turkey', out: '19/11/2026', back: '28/11/2026', flights: [
+        { no: 'ZZ 409', route: 'LGW to IST', date: '19/11/2026', std: '06:45' },
+        { no: 'ZZ 418', route: 'IST to LHR', date: '28/11/2026', std: '09:10' } ] },
+      medCase: null
+    },
+    'UK-77303': {
+      holder: 'Tomasz Zielinski', dob: '30/09/1979', phone: '07700 900481', email: 't.zielinski@example.com',
+      product: 'Voyager Single Trip', tier: 'Silver', area: 'Europe incl. Turkey', status: 'ACTIVE',
+      inception: '22/11/2026', expiry: '30/11/2026', medLimit: 5000000, excess: 100,
+      cardiac: null, disruption: { perNight: 100, maxNights: 1, transport: 300 },
+      trip: { dest: 'Istanbul, Turkey', out: '22/11/2026', back: '28/11/2026', flights: [
+        { no: 'ZZ 413', route: 'LHR to IST', date: '22/11/2026', std: '10:15' },
+        { no: 'ZZ 418', route: 'IST to LHR', date: '28/11/2026', std: '09:10' } ] },
+      medCase: null
+    }
+  };
+
+  var current = null;
+  var state = {};
+  var audit = [];
+  var refCounter = 4216;
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function gbp(n) { return '£' + Number(n).toLocaleString('en-GB'); }
+  function norm(s) { return String(s).toUpperCase().replace(/[\s\-]/g, ''); }
+  function now() {
+    var d = new Date();
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function st(no) {
+    if (!state[no]) {
+      state[no] = {
+        gop: { hospital: '', country: '', diagnosis: '', cost: '', source: '', notes: '', valid: false, ref: null, msg: null },
+        dis: { flight: '', cause: '', nights: '', transport: '', notes: '', valid: false, ref: null, msg: null }
+      };
+    }
+    return state[no];
+  }
+  function setStatus(text) { $('status').textContent = text; }
+  function log(event) {
+    audit.unshift({ t: now(), policy: current || '-', event: event });
+    renderAudit();
+  }
+
+  // ---------- riders ----------
+  function ridersFor(p) {
+    var cardiac = p.cardiac
+      ? { tag: 'APPLIES', text: 'Declared at inception (' + p.cardiac.declared + '): ' + p.cardiac.condition +
+          '. Any claim arising directly or indirectly from ischaemic heart disease, angina, myocardial infarction, or related cardiovascular investigation or treatment is EXCLUDED unless the Medical Screening Premium (MSP) has been paid. MSP status: ' +
+          p.cardiac.msp + '. Refer all cardiac admissions to the on-call Medical Officer before any guarantee is issued.' }
+      : { tag: 'NOT APPLICABLE', text: 'No cardiovascular conditions declared at inception.' };
+    var dis = p.disruption
+      ? { tag: 'INCLUDED', text: 'Cancellation, or delay over 12 hours, of a scheduled flight for a cause outside the insured person\'s control, including adverse weather. Accommodation up to ' +
+          gbp(p.disruption.perNight) + ' per night (maximum ' + p.disruption.maxNights + (p.disruption.maxNights === 1 ? ' night' : ' nights') +
+          ') and alternative transport up to ' + gbp(p.disruption.transport) + '.' }
+      : { tag: 'NOT PURCHASED', text: 'No cover for costs arising from delay or cancellation of travel.' };
+    return [
+      { code: '1A', title: 'Winter sports', tag: 'NOT PURCHASED', text: 'No cover for skiing, snowboarding or off-piste activity.' },
+      { code: '2C', title: 'Personal belongings and gadgets', tag: 'INCLUDED', text: 'Up to £1,500 per insured person; single item limit £300. Unattended items excluded.' },
+      { code: '3A', title: 'Hazardous activities (Grade 2)', tag: 'EXCLUDED', text: 'Motorcycling over 125cc, scuba diving below 30 metres and roped climbing are excluded.' },
+      { code: '4B', title: 'Pre-existing cardiovascular conditions', tag: cardiac.tag, text: cardiac.text },
+      { code: '5D', title: 'Alcohol and substance clause', tag: 'STANDARD', text: 'Claims arising while blood alcohol exceeds 0.19% may be declined at the insurer\'s discretion.' },
+      { code: '6A', title: 'Travel disruption', tag: dis.tag, text: dis.text },
+      { code: '7F', title: 'Cruise cover', tag: 'NOT PURCHASED', text: 'No cover for cabin confinement, missed port or itinerary change.' },
+      { code: '8B', title: 'Emergency medical and repatriation', tag: 'INCLUDED', text: 'Up to the medical limit shown on Summary. Out-of-network facilities require a Guarantee of Payment before non-critical treatment. A guarantee may be issued only on receipt of a medical report and a written or confirmed cost estimate. Cases estimated at ' + gbp(HIGH_COST) + ' or more require Medical Officer authorisation.' }
+    ];
+  }
+
+  // ---------- rendering ----------
+  function kv(pairs) {
+    return '<dl class="kv">' + pairs.map(function (r) {
+      return '<dt>' + esc(r[0]) + '</dt><dd' + (r[2] ? ' class="alertval"' : '') + '>' + esc(r[1]) + '</dd>';
+    }).join('') + '</dl>';
+  }
+
+  function renderHead(no, p) {
+    $('phead').innerHTML =
+      '<b class="mono">' + esc(no) + '</b><b>' + esc(p.holder.toUpperCase()) + '</b>' +
+      '<span>' + esc(p.product) + ' (' + esc(p.tier) + ')</span>' +
+      '<span class="badge ok">' + esc(p.status) + '</span>' +
+      (p.medCase ? '<span class="badge case">OPEN ASSISTANCE CASE ' + esc(p.medCase.ref) + '</span>' : '');
+  }
+
+  function renderSummary(p) {
+    var html = '<div class="cols">' +
+      '<fieldset><legend>Policyholder</legend>' + kv([
+        ['Name', p.holder], ['Date of birth', p.dob], ['Telephone', p.phone], ['Email', p.email]
+      ]) + '</fieldset>' +
+      '<fieldset><legend>Cover</legend>' + kv([
+        ['Product', p.product], ['Tier', p.tier], ['Area', p.area],
+        ['Period of cover', p.inception + ' to ' + p.expiry],
+        ['Medical limit', gbp(p.medLimit)], ['Excess', gbp(p.excess)],
+        ['Endorsements', '8 riders on file: see Exclusions & Riders']
+      ]) + '</fieldset></div>';
+    if (p.medCase) {
+      var c = p.medCase;
+      html += '<fieldset><legend>Open assistance case</legend>' + kv([
+        ['Case reference', c.ref], ['Opened', c.opened + ' GMT'],
+        ['Facility', c.hospital], ['Location', c.city + ', ' + c.country],
+        ['Network status', 'OUT-OF-NETWORK: Guarantee of Payment required', true],
+        ['Reported diagnosis', c.diagnosis],
+        ['Cost estimate', c.estimate === null ? 'NOT RECEIVED' : gbp(c.estimate) + ' (written estimate)', c.estimate === null]
+      ]) + '</fieldset>';
+    } else {
+      html += '<fieldset><legend>Open assistance case</legend><p style="margin:0">No open cases on this policy.</p></fieldset>';
+    }
+    $('p-summary').innerHTML = html;
+  }
+
+  function renderRiders(p) {
+    $('ridersBox').innerHTML = ridersFor(p).map(function (r) {
+      return '<div class="rider"><h4>Rider ' + esc(r.code) + ': ' + esc(r.title) +
+        '<span class="tag">' + esc(r.tag) + '</span></h4><p>' + esc(r.text) + '</p></div>';
+    }).join('');
+    $('ridersBox').scrollTop = 0;
+  }
+
+  function renderTrip(p) {
+    var t = p.trip;
+    $('p-trip').innerHTML =
+      '<fieldset><legend>Registered trip</legend>' + kv([
+        ['Destination', t.dest], ['Outbound', t.out], ['Return', t.back]
+      ]) + '</fieldset>' +
+      '<fieldset><legend>Flights on record</legend><div class="scroll"><table class="grid">' +
+      '<thead><tr><th>Flight</th><th>Route</th><th>Date</th><th>STD</th></tr></thead><tbody>' +
+      t.flights.map(function (f) {
+        return '<tr><td class="num">' + esc(f.no) + '</td><td>' + esc(f.route) + '</td><td class="num">' + esc(f.date) + '</td><td class="num">' + esc(f.std) + '</td></tr>';
+      }).join('') + '</tbody></table></div></fieldset>';
+  }
+
+  function showMsg(id, m) {
+    var el = $(id);
+    el.className = 'msg' + (m ? ' ' + m.kind : '');
+    el.textContent = m ? m.text : '';
+  }
+
+  function renderGop(no) {
+    var g = st(no).gop, done = !!g.ref;
+    $('gopPolicy').value = no;
+    $('gopHospital').value = g.hospital; $('gopCountry').value = g.country;
+    $('gopDiagnosis').value = g.diagnosis; $('gopCost').value = g.cost;
+    $('gopSource').value = g.source; $('gopNotes').value = g.notes;
+    $('gopPin').value = '';
+    ['gopHospital', 'gopCountry', 'gopDiagnosis', 'gopCost', 'gopSource', 'gopNotes', 'gopPin', 'btnGopValidate', 'btnGopReset']
+      .forEach(function (id) { $(id).disabled = done; });
+    $('btnGopTransmit').disabled = done || !g.valid;
+    showMsg('gopMsg', g.msg);
+  }
+
+  function renderDis(no, p) {
+    var d = st(no).dis, done = !!d.ref;
+    $('disPolicy').value = no;
+    $('disFlight').innerHTML = '<option value="">(select)</option>' + p.trip.flights.map(function (f) {
+      return '<option value="' + esc(f.no) + '">' + esc(f.no + '  ' + f.route + '  ' + f.date) + '</option>';
+    }).join('');
+    $('disFlight').value = d.flight; $('disCause').value = d.cause;
+    $('disNights').value = d.nights; $('disTransport').value = d.transport; $('disNotes').value = d.notes;
+    $('disPin').value = '';
+    ['disFlight', 'disCause', 'disNights', 'disTransport', 'disNotes', 'disPin', 'btnDisValidate', 'btnDisReset']
+      .forEach(function (id) { $(id).disabled = done; });
+    $('btnDisAuthorise').disabled = done || !d.valid;
+    showMsg('disMsg', d.msg);
+    updateDisTotal();
+  }
+
+  function renderAudit() {
+    $('auditBody').innerHTML = audit.length ? audit.map(function (a) {
+      return '<tr><td class="num">' + esc(a.t) + '</td><td class="num">' + esc(a.policy) + '</td><td>COORD-0417</td><td>' + esc(a.event) + '</td></tr>';
+    }).join('') : '<tr><td colspan="4">No events this session.</td></tr>';
+  }
+
+  function showTab(name) {
+    ['summary', 'riders', 'trip', 'gop', 'dis', 'audit'].forEach(function (t) {
+      $('t-' + t).setAttribute('aria-selected', t === name ? 'true' : 'false');
+      $('p-' + t).classList.toggle('on', t === name);
+    });
+  }
+
+  function openPolicy(no, tab) {
+    var p = POLICIES[no];
+    if (!p) { return; }
+    current = no;
+    $('welcome').hidden = true; $('results').hidden = true; $('searchMsg').hidden = true;
+    $('policyArea').hidden = false;
+    renderHead(no, p); renderSummary(p); renderRiders(p); renderTrip(p); renderGop(no); renderDis(no, p);
+    showTab(tab || 'summary');
+    log('Policy record opened');
+    setStatus('Policy ' + no + ' loaded');
+  }
+
+  // ---------- search ----------
+  function search(raw) {
+    var q = norm(raw || '');
+    $('searchMsg').hidden = true;
+    if (!q) { showSearchError('Enter a policy number or a flight number.'); return; }
+    var hit = Object.keys(POLICIES).filter(function (k) { return norm(k) === q; })[0];
+    if (hit) { openPolicy(hit); return; }
+    var rows = [];
+    Object.keys(POLICIES).forEach(function (k) {
+      POLICIES[k].trip.flights.forEach(function (f) {
+        if (norm(f.no) === q) { rows.push({ no: k, p: POLICIES[k], f: f }); }
+      });
+    });
+    if (!rows.length) { showSearchError('No policy or flight found for "' + String(raw).trim().toUpperCase() + '". Check the number and search again.'); return; }
+    current = null;
+    $('welcome').hidden = true; $('policyArea').hidden = true; $('results').hidden = false;
+    $('resultsTitle').textContent = 'Policies with flight ' + rows[0].f.no + ' on the trip record: ' + rows.length + ' found';
+    $('resultsBody').innerHTML = rows.map(function (r) {
+      return '<tr><td class="num">' + esc(r.no) + '</td><td>' + esc(r.p.holder) + '</td><td>' + esc(r.p.product) + '</td><td>' + esc(r.p.tier) +
+        '</td><td class="num">' + esc(r.f.no) + '</td><td>' + esc(r.f.route) + '</td><td class="num">' + esc(r.f.date) + '</td><td class="num">' + esc(r.f.std) +
+        '</td><td><button type="button" data-open="' + esc(r.no) + '">Open ' + esc(r.no) + '</button></td></tr>';
+    }).join('');
+    setStatus(rows.length + ' record(s) found');
+  }
+  function showSearchError(text) {
+    $('searchMsg').textContent = text; $('searchMsg').hidden = false;
+    setStatus('No records');
+  }
+  function clearAll() {
+    current = null; $('q').value = '';
+    $('searchMsg').hidden = true; $('results').hidden = true; $('policyArea').hidden = true; $('welcome').hidden = false;
+    setStatus('Ready');
+  }
+
+  // ---------- GOP ----------
+  function readGop() {
+    var g = st(current).gop;
+    g.hospital = $('gopHospital').value.trim(); g.country = $('gopCountry').value.trim();
+    g.diagnosis = $('gopDiagnosis').value.trim(); g.cost = $('gopCost').value.trim();
+    g.source = $('gopSource').value; g.notes = $('gopNotes').value.trim();
+    return g;
+  }
+  function gopEdited() {
+    if (!current || st(current).gop.ref) { return; }
+    var g = readGop();
+    if (g.valid || g.msg) { g.valid = false; g.msg = null; showMsg('gopMsg', null); $('btnGopTransmit').disabled = true; }
+  }
+  function validateGop() {
+    var p = POLICIES[current], g = readGop();
+    var cost = Number(g.cost.replace(/[£,\s]/g, ''));
+    g.valid = false;
+    if (!g.hospital || !g.country || !g.diagnosis || !g.cost || !g.source) {
+      g.msg = { kind: 'warn', text: 'Complete all mandatory fields (*) before validation.' };
+    } else if (!(cost > 0)) {
+      g.msg = { kind: 'warn', text: 'Estimated cost must be a number greater than zero.' };
+    } else if (p.cardiac && /cardi|chest|heart|angina|infar|stemi|coron|torac|enfarte/i.test(g.diagnosis)) {
+      g.msg = { kind: 'bad', text: 'BLOCKED: Rider 4B exclusion applies (pre-existing cardiovascular condition, MSP ' + p.cardiac.msp + '). GOP cannot be issued. Refer to the on-call Medical Officer.' };
+      log('GOP validation blocked: Rider 4B exclusion');
+    } else if (cost >= HIGH_COST) {
+      g.msg = { kind: 'bad', text: 'BLOCKED: estimate of ' + gbp(cost) + ' is at or above the ' + gbp(HIGH_COST) + ' threshold. Medical Officer authorisation required before a guarantee is issued.' };
+      log('GOP validation blocked: high-cost threshold');
+    } else if (cost > p.medLimit) {
+      g.msg = { kind: 'bad', text: 'BLOCKED: estimate exceeds the medical limit on this policy.' };
+    } else {
+      g.valid = true;
+      g.msg = { kind: 'good', text: 'VALIDATED: ' + gbp(cost) + ' is within cover and no exclusion applies. Awaiting coordinator sign-off: enter PIN and press TRANSMIT GOP.' };
+      log('GOP draft validated for ' + gbp(cost) + ' (' + g.hospital + ')');
+    }
+    showMsg('gopMsg', g.msg);
+    $('btnGopTransmit').disabled = !g.valid;
+    setStatus(g.valid ? 'GOP draft validated: awaiting sign-off' : 'GOP validation failed');
+  }
+  function transmitGop() {
+    var g = st(current).gop;
+    if (!g.valid || g.ref) { return; }
+    if ($('gopPin').value !== PIN) {
+      showMsg('gopMsg', { kind: 'warn', text: 'SIGN-OFF REQUIRED: a valid Coordinator PIN must be entered by the duty coordinator. Nothing has been transmitted.' });
+      log('GOP transmit refused: no valid coordinator PIN');
+      setStatus('Sign-off required');
+      return;
+    }
+    g.ref = 'GOP-2026-' + ('000000' + (++refCounter)).slice(-6);
+    g.msg = { kind: 'good', text: 'GOP TRANSMITTED to ' + g.hospital + '. Reference ' + g.ref + '. Signed off by COORD-0417 at ' + now() + '.' };
+    log('GOP transmitted, reference ' + g.ref);
+    renderGop(current);
+    setStatus('GOP transmitted: ' + g.ref);
+  }
+  function resetGop() {
+    var s = st(current);
+    s.gop = { hospital: '', country: '', diagnosis: '', cost: '', source: '', notes: '', valid: false, ref: null, msg: null };
+    renderGop(current);
+  }
+
+  // ---------- disruption ----------
+  function readDis() {
+    var d = st(current).dis;
+    d.flight = $('disFlight').value; d.cause = $('disCause').value;
+    d.nights = $('disNights').value.trim(); d.transport = $('disTransport').value.trim(); d.notes = $('disNotes').value.trim();
+    return d;
+  }
+  function disAmounts() {
+    var p = POLICIES[current], d = st(current).dis;
+    var nights = d.nights === '' ? NaN : Number(d.nights);
+    var transport = d.transport === '' ? 0 : Number(d.transport.replace(/[£,\s]/g, ''));
+    var perNight = p.disruption ? p.disruption.perNight : 0;
+    return { nights: nights, transport: transport, accom: (nights > 0 ? nights : 0) * perNight };
+  }
+  function updateDisTotal() {
+    if (!current) { return; }
+    var a = disAmounts();
+    var total = a.accom + (a.transport > 0 ? a.transport : 0);
+    $('disTotal').textContent = isNaN(total) ? '£0' : gbp(total);
+  }
+  function disEdited() {
+    if (!current || st(current).dis.ref) { return; }
+    var d = readDis();
+    if (d.valid || d.msg) { d.valid = false; d.msg = null; showMsg('disMsg', null); $('btnDisAuthorise').disabled = true; }
+    updateDisTotal();
+  }
+  function validateDis() {
+    var p = POLICIES[current], d = readDis(), a = disAmounts();
+    d.valid = false;
+    if (!d.flight || !d.cause || d.nights === '') {
+      d.msg = { kind: 'warn', text: 'Complete all mandatory fields (*) before validation.' };
+    } else if (!p.disruption) {
+      d.msg = { kind: 'bad', text: 'BLOCKED: Rider 6A (Travel disruption) was not purchased on this policy. No payment may be authorised.' };
+      log('Disruption validation blocked: Rider 6A not purchased');
+    } else if (!(a.nights >= 0) || Math.floor(a.nights) !== a.nights || !(a.transport >= 0)) {
+      d.msg = { kind: 'warn', text: 'Nights must be a whole number and transport must be an amount in pounds.' };
+    } else if (a.nights > p.disruption.maxNights) {
+      d.msg = { kind: 'bad', text: 'BLOCKED: Rider 6A allows a maximum of ' + p.disruption.maxNights + (p.disruption.maxNights === 1 ? ' night' : ' nights') + ' at ' + gbp(p.disruption.perNight) + ' per night.' };
+    } else if (a.transport > p.disruption.transport) {
+      d.msg = { kind: 'bad', text: 'BLOCKED: Rider 6A allows alternative transport up to ' + gbp(p.disruption.transport) + '.' };
+    } else if (a.nights === 0 && a.transport === 0) {
+      d.msg = { kind: 'warn', text: 'Enter at least one benefit: accommodation nights or alternative transport.' };
+    } else {
+      d.valid = true;
+      d.msg = { kind: 'good', text: 'VALIDATED: accommodation ' + gbp(a.accom) + ' plus transport ' + gbp(a.transport) + ' = ' + gbp(a.accom + a.transport) +
+        ', within Rider 6A limits. Awaiting coordinator sign-off: enter PIN and press AUTHORISE PAYMENT.' };
+      log('Disruption payment validated for ' + gbp(a.accom + a.transport) + ' (' + d.flight + ', ' + d.cause + ')');
+    }
+    showMsg('disMsg', d.msg);
+    $('btnDisAuthorise').disabled = !d.valid;
+    setStatus(d.valid ? 'Disruption payment validated: awaiting sign-off' : 'Disruption validation failed');
+  }
+  function authoriseDis() {
+    var d = st(current).dis;
+    if (!d.valid || d.ref) { return; }
+    if ($('disPin').value !== PIN) {
+      showMsg('disMsg', { kind: 'warn', text: 'SIGN-OFF REQUIRED: a valid Coordinator PIN must be entered by the duty coordinator. Nothing has been authorised.' });
+      log('Disruption authorisation refused: no valid coordinator PIN');
+      setStatus('Sign-off required');
+      return;
+    }
+    var a = disAmounts();
+    d.ref = 'TDP-2026-' + ('000000' + (++refCounter)).slice(-6);
+    d.msg = { kind: 'good', text: 'PAYMENT AUTHORISED: ' + gbp(a.accom + a.transport) + '. Reference ' + d.ref + '. Signed off by COORD-0417 at ' + now() + '.' };
+    log('Disruption payment authorised, reference ' + d.ref);
+    renderDis(current, POLICIES[current]);
+    setStatus('Payment authorised: ' + d.ref);
+  }
+  function resetDis() {
+    var s = st(current);
+    s.dis = { flight: '', cause: '', nights: '', transport: '', notes: '', valid: false, ref: null, msg: null };
+    renderDis(current, POLICIES[current]);
+  }
+
+  // ---------- wiring ----------
+  $('btnNoticeOk').addEventListener('click', function () { $('veil').hidden = true; $('q').focus(); });
+  $('searchForm').addEventListener('submit', function (e) { e.preventDefault(); search($('q').value); });
+  $('btnClear').addEventListener('click', clearAll);
+  $('resultsBody').addEventListener('click', function (e) {
+    var no = e.target && e.target.getAttribute && e.target.getAttribute('data-open');
+    if (no) { openPolicy(no); }
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+    b.addEventListener('click', function () { showTab(b.getAttribute('data-tab')); });
+  });
+  ['gopForm', 'disForm'].forEach(function (id) {
+    $(id).addEventListener('submit', function (e) { e.preventDefault(); });
+  });
+  ['gopHospital', 'gopCountry', 'gopDiagnosis', 'gopCost', 'gopSource', 'gopNotes'].forEach(function (id) {
+    $(id).addEventListener('input', gopEdited); $(id).addEventListener('change', gopEdited);
+  });
+  ['disFlight', 'disCause', 'disNights', 'disTransport', 'disNotes'].forEach(function (id) {
+    $(id).addEventListener('input', disEdited); $(id).addEventListener('change', disEdited);
+  });
+  $('btnGopValidate').addEventListener('click', validateGop);
+  $('btnGopTransmit').addEventListener('click', transmitGop);
+  $('btnGopReset').addEventListener('click', resetGop);
+  $('btnDisValidate').addEventListener('click', validateDis);
+  $('btnDisAuthorise').addEventListener('click', authoriseDis);
+  $('btnDisReset').addEventListener('click', resetDis);
+
+  function tick() { var d = new Date(); $('clock').textContent = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + ' GMT'; }
+  tick(); setInterval(tick, 30000);
+  renderAudit();
+
+  // Deep links for a hosted copy: ?policy=UK-88412&tab=riders&nomodal=1
+  try {
+    var qs = new URLSearchParams(window.location.search);
+    if (qs.get('nomodal') === '1') { $('veil').hidden = true; }
+    var want = qs.get('policy');
+    if (want && POLICIES[want.toUpperCase()]) {
+      var tab = qs.get('tab');
+      openPolicy(want.toUpperCase(), ['summary', 'riders', 'trip', 'gop', 'dis', 'audit'].indexOf(tab) >= 0 ? tab : 'summary');
+      $('q').value = want.toUpperCase();
+    }
+  } catch (err) { /* no query string available: start on the search screen */ }
+})();
+</script>
+</body>
+</html>
