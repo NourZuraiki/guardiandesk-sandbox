@@ -13,17 +13,22 @@
 
 GuardianDesk is a travel insurer's assistance desk working through a 20-year-old policy system that has no API. Pitch line: "GuardianDesk learns how experienced coordinators handle tricky cases by watching them work. On the next matching call, it already knows what to do."
 
-**Demo.**
-1. **Call.** A fictional caller says they have been admitted to hospital and gives policy UK-88412. ElevenLabs Scribe transcribes a short staged recording; a labelled transcript fixture is the fallback. The transcript starts an H session.
-2. **Lookup.** H creates a Zendesk ticket through a tool, then searches the legacy portal in the browser and reads Summary and Exclusions & Riders: covered, estimate missing, Rider 8B. With no saved procedure it hands off to the coordinator with the portal evidence.
-3. **Watch and learn.** The coordinator works the case on the review card: opens the rider evidence, chooses "Request written estimate", clicks Save draft. Those named actions are captured and returned to H through the handoff tool. H proposes a procedure; the app validates it against what she did and the verified facts, and saves it.
-4. **Next call.** A fresh call, ticket and H session. H verifies the policy again, recalls the procedure, and prepares the operator's reply and an unsent estimate request with zero handoffs.
+**Demo, in two parts.**
+1. **First call: it does not know, so it asks.** A fictional caller says they have been admitted to hospital and gives policy UK-88412. ElevenLabs Scribe transcribes the audio (a staged recording or a live microphone capture). H creates a Zendesk ticket through a tool, searches the legacy portal in the browser and reads Summary and Exclusions & Riders: covered, estimate missing, Rider 8B. It asks Cognee for a learned procedure and finds none, so it stops for the coordinator. She opens the rider evidence, chooses "Request written estimate" and clicks Save draft. Those named actions go back to H, which proposes a procedure; the app validates it against what she did and writes it to Cognee.
+2. **Second call, same question: it knows.** A fresh call, ticket and H session. H verifies the policy again, recalls the procedure from Cognee, and the operator's reply and an unsent estimate request are ready with zero handoffs. Show the two calls side by side: 1 handoff against 0, and the procedure text Cognee returned.
+
+**When the agent stops for a human.** The app decides this from the tool calls, not the model.
+- No learned procedure for the verified facts: stop once, then learn.
+- A critical case (an exclusion applies, or the cover cannot be established): stop every time. Nothing is learned from these, by design. UK-99204 is the example.
+- The policy cannot be found, or H ends without a decision: human review.
+- Anything sent or paid: always a human. A learned procedure only drafts, and the portal PIN never goes to the agent.
+- If a learned procedure applies, the handoff tool refuses: the agent may not stop for a human it does not need.
 
 **Rules that do not move.**
 - "Watching" means the named actions captured on our own review card. Do not claim screen recording or anything broader.
-- A learned procedure only drafts. Outreach and payment need a human, and the portal PIN never goes to the agent.
-- A rule is recalled only on an exact match of case type, coverage and estimate state. A mismatch (for example UK-99204) hands off; a failed or ambiguous lookup goes to human review.
-- Memory is a JSON file (`data/rules.json`). Cognee is optional and must keep the same save and recall interface.
+- A procedure is applied only when its stored conditions (case type, coverage, estimate state) equal the new facts exactly. Cognee finds candidates; the exact check decides.
+- The reply read to the caller is fixed wording per action (`store.REPLIES`). H does not write it, because it sometimes claimed a request had been sent.
+- Cognee is the memory recall reads from. `data/rules.json` is the audit log and the automatic fallback, and the screen says which one answered.
 
 ## Sponsor roles
 
@@ -32,7 +37,7 @@ GuardianDesk is a travel insurer's assistance desk working through a 20-year-old
 | H Company | Agent that operates the legacy portal and calls our tools (ticket, recall, handoff, save) |
 | ElevenLabs | Scribe transcribes the staged call recording that starts the flow |
 | Zendesk | One ticket per call; the unsent draft is added as an internal note |
-| Cognee | Optional replacement for the JSON rule store |
+| Cognee | The memory: each learned procedure is stored with `remember` and found with `recall` (needs an OpenAI key as `LLM_API_KEY`) |
 | incident.io, AWS | Deferred |
 
 ## The mock policy system: `pas/index.html`
@@ -74,17 +79,19 @@ GuardianDesk is a travel insurer's assistance desk working through a 20-year-old
 
 - `pas/` the mock policy system (static, served by GitHub Pages)
 - `orchestrator/h_agent.py` the H session, its prompt and the four custom tools
-- `orchestrator/store.py` the rule store: validate, save, recall
+- `orchestrator/store.py` learned procedures: validate, save, recall, critical-case check, fixed replies
 - `orchestrator/tickets.py` Zendesk tickets; simulated and labelled as such when no Zendesk keys are set
 - `orchestrator/app.py` FastAPI app: calls, coordinator action capture, Scribe upload, state
-- `orchestrator/scout.py` runs one call from the terminal with a scripted coordinator
+- `orchestrator/memory.py` Cognee on its own thread: remember, recall, forget, ask
 - `dashboard/index.html` the coordinator screen
-- `.env` keys (gitignored): `HAI_API_KEY`, `ELEVENLABS_API_KEY`, `ZENDESK_SUBDOMAIN`, `ZENDESK_EMAIL`, `ZENDESK_API_TOKEN`
+- `.env` keys (gitignored): `HAI_API_KEY`, `LLM_API_KEY` (OpenAI, for Cognee), `ELEVENLABS_API_KEY`, `ZENDESK_SUBDOMAIN`, `ZENDESK_EMAIL`, `ZENDESK_API_TOKEN`
 - `data/` runtime state (gitignored)
 
 Run: `.venv/bin/uvicorn orchestrator.app:app --port 8000`, then open `http://localhost:8000`.
 
 ## Measured
 
-- One call through H takes about 95 to 115 seconds: roughly 55 seconds before the first tool call, then the portal lookup. Start the live call before you start talking.
+- One call through H takes about 70 to 90 seconds: roughly 30 seconds before the first tool call, then the portal lookup. Start the live call before you start talking.
+- Cognee 1.6.11: writing a procedure takes 12 to 25 seconds (in the background; a recall issued meanwhile waits for it), recalling it 0.3 seconds, and memory survives an app restart. Importing Cognee takes about 7 seconds the first time.
+- Cognee loads the repo's `.env` itself and its stores live in `data/cognee/`. Two processes must not use that folder at once.
 - `~/.config/hai/.env` stores the key in single quotes; strip them when reading it.

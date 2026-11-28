@@ -30,3 +30,65 @@ python -m unittest discover -s tests -v
 ```
 
 The tests use a mocked H client and need no API credits.
+
+## Run the GuardianDesk app
+
+```bash
+python -m pip install -r orchestrator/requirements.txt
+uvicorn orchestrator.app:app --port 8000
+```
+
+Open `http://localhost:8000`. Keys go in `.env` at the repository root (gitignored):
+
+| Key | Used for | Without it |
+| --- | --- | --- |
+| `HAI_API_KEY` | H sessions in the legacy portal | Falls back to the key saved by `holo login` |
+| `LLM_API_KEY` (an OpenAI key; `OPENAI_API_KEY` also works) | Cognee memory | Memory is the JSON file only |
+| `ELEVENLABS_API_KEY` | Scribe transcription of call audio | Only the prepared transcript buttons work |
+| `ZENDESK_SUBDOMAIN`, `ZENDESK_EMAIL`, `ZENDESK_API_TOKEN` | Real tickets | Tickets are simulated and labelled so |
+
+## API for the UI
+
+The UI polls `GET /api/state` and posts to four endpoints. Fields are only ever added, never renamed.
+
+| Endpoint | Body | What it does |
+| --- | --- | --- |
+| `POST /api/transcribe` | multipart `file` (mp3, m4a, or a browser `MediaRecorder` blob: webm and mp4 both work) | Returns `{"transcript"}` from ElevenLabs Scribe |
+| `POST /api/calls` | `{"transcript": "..."}` or `{"policy": "UK-88412"}` for a prepared transcript | Starts one H session. Returns `{"call_id"}` |
+| `POST /api/cases/{call_id}/actions` | `{"kind": "open_evidence"}`, `{"kind": "choice", "action": "<id>"}`, `{"kind": "save"}` | Records one coordinator action. `save` returns the trace to H. Only while the case is `awaiting_coordinator` |
+| `POST /api/memory/ask` | `{"question": "..."}` | Plain-English answer from Cognee about what has been learned (about 3 seconds) |
+| `POST /api/reset` | `{}` | Clears calls and both memories |
+
+`GET /api/state` returns:
+
+- `cases[]`, one per call:
+  - `status`: `running`, `awaiting_coordinator`, `learning`, `done` or `human_review`
+  - `handoffs`: 1 if H stopped for the coordinator, 0 if it did not. This is the number to juxtapose between the two calls
+  - `stop`: why H stopped, `{"reason", "text"}`. Reasons: `no_learned_procedure`, `critical`, `lookup_failed`, `no_decision`, `no_answer`, `error`
+  - `memory`: how memory answered, `{"source", "seconds", "distance", "text"}`. `source` is `cognee`, `json_fallback` or `json`; `text` is the stored procedure Cognee returned
+  - `rule_saved` (learned on this call) and `rule_used` (recalled on this call)
+  - `facts`: `policy_id`, `policyholder`, `coverage`, `estimate_state`, `rider_code`, `rider_excerpt`, `reason`
+  - `actions[]`: the coordinator's captured actions, `{"kind", "label", "t"}`
+  - `outcome`: `handled_by`, `action`, `customer_response` (fixed wording per action), `draft_request` (unsent)
+  - `events[]`: the timeline, `{"t", "kind", "text"}`
+  - `ticket`, `agent_view_url` (H's live browser view; needs an H Platform login), `transcript`, `transcript_source`, `meta.seconds`
+- `rules[]`: learned procedures, with `when`, `action`, `source_case`, `source_actions` and `memory.status` (`pending`, `stored`, `failed`)
+- `actions`: the choices to show on the review card, id to label
+- `memory`: Cognee's state, `{"enabled", "ready", "error", "version"}`
+- `integrations`: which of `zendesk`, `elevenlabs`, `cognee` are live
+
+A live spoken call from the browser:
+
+```js
+const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+const recorder = new MediaRecorder(stream), chunks = [];
+recorder.ondataavailable = e => chunks.push(e.data);
+recorder.onstop = async () => {
+  const form = new FormData();
+  form.append('file', new Blob(chunks, { type: recorder.mimeType }), 'call.webm');
+  const { transcript } = await (await fetch('/api/transcribe', { method: 'POST', body: form })).json();
+  await fetch('/api/calls', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript }) });
+};
+recorder.start();          // caller speaks
+// recorder.stop();        // when the caller finishes
+```

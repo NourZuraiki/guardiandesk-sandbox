@@ -50,8 +50,7 @@ class CallOutcome(BaseModel):
     ticket_id: str = ""
     handled_by: Literal["learned_procedure", "coordinator_handoff", "human_review"]
     rule_id: str = Field(default="", description="ID of the procedure used or saved")
-    customer_response: str = Field(default="", description="Draft reply for the operator to read to the caller")
-    draft_request: str = Field(default="", description="Unsent draft to hospital billing, if the procedure calls for one")
+    draft_request: str = Field(default="", description="Unsent draft to hospital billing, only when a tool result said draft_request_needed=true")
 
 
 PROMPT = """You are the back-office agent for a travel insurer's assistance desk.
@@ -65,28 +64,28 @@ Do these steps in order. Use only what you read on screen; never guess.
 2. In the browser (Wrenfield Mutual policy system, already open): if a maintenance
    popup is showing press OK. Type the policy number from the transcript into the
    search box and press Search. If no policy is found, stop and answer with
-   policy_found=false and handled_by="human_review".
+   policy_found=false and handled_by="human_review". Policy numbers are written
+   like UK-88412: use that form everywhere, even if the transcript drops the hyphen.
 3. Read the Summary tab: policyholder, the "Open assistance case" box, and its
    "Cost estimate" line. "NOT RECEIVED" means estimate_state is "missing".
 4. Click the tab "Exclusions & Riders" and read the riders. If Rider 4B is marked
    as an exclusion that applies to this policyholder, coverage is "excluded" and
    the deciding rider is 4B. Otherwise coverage is "covered" and the deciding
    rider is 8B. Copy the deciding rider's text exactly.
-5. Call recall_procedure with case_type, coverage and estimate_state.
-   - If it returns a procedure: follow its action. Write customer_response and,
-     if the action asks for one, draft_request (addressed to the hospital billing
-     desk, asking for an itemised written cost estimate, quoting the case
-     reference). Do NOT call hand_off_to_coordinator. handled_by="learned_procedure".
-   - If it returns no procedure: call hand_off_to_coordinator with the facts and
-     the exact rider text. It returns the actions the coordinator took on this
-     case. Then call save_procedure once, with conditions equal to this case's
-     verified facts and the action the coordinator chose. handled_by="coordinator_handoff".
-   customer_response is two or three sentences the operator can read to the
-   caller: say what was checked and what the next step is. Nothing has been sent
-   yet: a human coordinator must approve any request first, so never say "we have
-   sent" or "we have asked". Never promise that a guarantee or payment will be
-   made, and never tell the caller a claim is refused; a human decides that.
-6. Answer, filling ticket_id and rule_id. Do not press Validate, Transmit or any payment button, and never enter a PIN.
+5. Call recall_procedure with case_type, coverage and estimate_state. Its result
+   has an "instruction": do exactly what it says.
+   - found=true: a learned procedure applies. Do NOT call hand_off_to_coordinator.
+     handled_by="learned_procedure".
+   - found=false: you must stop for a human. Call hand_off_to_coordinator with the
+     facts and the exact rider text. It waits for the coordinator, then returns
+     what she did and a new "instruction" that says whether to call
+     save_procedure. Follow it. handled_by="coordinator_handoff".
+6. If a tool result said draft_request_needed=true, write draft_request: a short
+   letter to the hospital billing desk asking for an itemised written cost
+   estimate, quoting the case reference from Summary. Otherwise leave it empty.
+   It is a draft only. Nothing is sent: a human approves all outreach.
+7. Answer, filling ticket_id and rule_id. Do not press Validate, Transmit or any
+   payment button, and never enter a PIN.
 """
 
 
@@ -112,7 +111,7 @@ def run_call(
 
     @tool(name="recall_procedure")
     def _recall(case_type: str, coverage: str, estimate_state: str) -> dict:
-        """Look up a saved procedure matching these verified case facts. Returns {"found": false} if none."""
+        """Ask memory for a learned procedure matching these verified case facts. Follow the "instruction" in the result."""
         return recall_procedure(case_type, coverage, estimate_state)
 
     @tool(name="hand_off_to_coordinator")
@@ -126,7 +125,7 @@ def run_call(
         rider_excerpt: str,
         reason: str,
     ) -> dict:
-        """Hand this case to the human coordinator with the portal evidence. Waits for her, then returns the actions she took."""
+        """Stop and hand this case to the human coordinator with the portal evidence. Only when recall_procedure returned found=false. Waits for her, then returns the actions she took and an instruction."""
         return hand_off(
             {
                 "policy_id": policy_id,
@@ -148,7 +147,7 @@ def run_call(
         action: str,
         description: str,
     ) -> dict:
-        """Save a reusable procedure learned from the coordinator's actions. `action` must be the action ID she chose. Returns the rule ID or an error."""
+        """Save a reusable procedure learned from the coordinator's actions, only when the handoff instruction says to. `action` must be the action ID she chose. Returns the rule ID or an error."""
         return save_procedure(
             {
                 "when": {

@@ -2,9 +2,15 @@
 
     .venv/bin/uvicorn orchestrator.app:app --port 8000
 
-Call transcript -> H session (ticket, portal lookup, recall) -> either reuse a
-learned procedure, or hand off to the coordinator, capture her named actions on
-the review card, and let H derive a procedure that the store validates.
+Call transcript -> H session (ticket, portal lookup, recall from Cognee) -> either
+reuse a learned procedure, or stop for the coordinator, capture her named actions
+on the review card, and let H derive a procedure that the store validates.
+
+The app, not the model, decides when a human is needed:
+  - no learned procedure for the verified facts: ask once, then learn
+  - a critical case (an exclusion, or cover that cannot be established): ask every time
+  - the policy cannot be found, or H ends without a decision: human review
+  - anything sent or paid: always a human
 """
 
 from __future__ import annotations
@@ -21,7 +27,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-from . import store, tickets
+from . import memory, store, tickets
 from .h_agent import run_call
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,15 +35,23 @@ HANDOFF_TIMEOUT_S = 300
 
 
 def _load_dotenv() -> None:
+    """Load .env. Blank values are skipped, so a key pasted on a later line still counts."""
     env = ROOT / ".env"
-    if env.exists():
-        for line in env.read_text().splitlines():
-            if "=" in line and not line.lstrip().startswith("#"):
-                k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip().strip("'\""))
+    if not env.exists():
+        return
+    values: dict[str, str] = {}
+    for line in env.read_text().splitlines():
+        if "=" in line and not line.lstrip().startswith("#"):
+            k, v = line.split("=", 1)
+            v = v.strip().strip("'\"")
+            if v:
+                values[k.strip()] = v
+    for k, v in values.items():
+        os.environ.setdefault(k, v)
 
 
 _load_dotenv()
+memory.start()  # Cognee imports and warms up in the background
 app = FastAPI(title="GuardianDesk")
 _lock = threading.Lock()
 CASES: dict[str, dict] = {}
@@ -48,6 +62,7 @@ FIXTURES = {
     "UK-99204": "Caller: Hello, I'm in hospital in Lisbon with chest pain. Am I covered? My policy number is UK-99204.",
     "UK-00000": "Caller: I've been admitted to hospital. My policy number is UK-00000.",
 }
+SOURCE_LABEL = {"cognee": "Cognee", "json_fallback": "the local file (Cognee fallback)", "json": "the local file"}
 
 
 def _policy_id(raw: str) -> str:
@@ -60,50 +75,145 @@ def _event(case: dict, text: str, kind: str = "info") -> None:
     case["events"].append({"t": time.strftime("%H:%M:%S"), "kind": kind, "text": text})
 
 
+def _human_review(case: dict, reason: str, text: str) -> None:
+    case["status"] = "human_review"
+    case["stop"] = {"reason": reason, "text": text}
+    _event(case, f"Routed to human review: {text}", "error")
+
+
+def _fallback_draft(facts: dict) -> str:
+    return (
+        "Dear Billing Team,\n\n"
+        f"We are the travel insurer for {facts.get('policyholder') or 'the patient'} "
+        f"(policy {facts.get('policy_id', '')}), currently admitted to your facility. "
+        "Please send us an itemised written cost estimate for the treatment provided and planned, "
+        "so that we can assess a guarantee of payment.\n\n"
+        "Kind regards,\nWrenfield Mutual Assistance Desk"
+    )
+
+
 def _run(call_id: str) -> None:
     case = CASES[call_id]
 
     def create_ticket(cid: str, summary: str) -> str:
         t = tickets.create(call_id, summary, case["transcript"])
+        if case["ticket"] is None:
+            _event(case, f"H created ticket {t['id']}" + (" (simulated, Zendesk not configured)" if t["simulated"] else ""), "tool")
         case["ticket"] = t
-        _event(case, f"H created ticket {t['id']}" + (" (simulated, Zendesk not configured)" if t["simulated"] else ""), "tool")
         return t["id"]
 
     def recall(case_type: str, coverage: str, estimate_state: str) -> dict:
-        r = store.recall(case_type, coverage, estimate_state)
-        case["facts"].update(case_type=case_type, coverage=coverage, estimate_state=estimate_state)
-        if r["found"]:
-            case["rule_used"] = r["rule_id"]
-            _event(case, f"H recalled procedure {r['rule_id']}: {r['action_label']}", "recall")
-        else:
-            _event(case, "H found no saved procedure for these facts", "recall")
-        return r
-
-    def hand_off(facts: dict) -> dict:
-        facts["policy_id"] = _policy_id(facts.get("policy_id", ""))
+        facts = {
+            "case_type": case_type.strip().lower().replace(" ", "_"),
+            "coverage": coverage.strip().lower(),
+            "estimate_state": estimate_state.strip().lower(),
+        }
         case["facts"].update(facts)
-        case["handoffs"] += 1
-        case["status"] = "awaiting_coordinator"
-        _event(case, f"H handed the case to the coordinator: {facts.get('reason', '')}", "handoff")
-        ev = _waiters.setdefault(call_id, threading.Event())
-        if not ev.wait(HANDOFF_TIMEOUT_S):
-            _event(case, "Coordinator did not respond in time", "error")
-            return {"error": "The coordinator did not respond. Answer with handled_by='human_review'."}
-        case["status"] = "learning"
-        _event(case, "Coordinator's action trace returned to H", "handoff")
+        critical = store.critical_reason(facts)
+        if critical:
+            case["critical"] = critical
+            _event(case, f"Critical case: {critical}. A human decides these every time, so memory is not used", "critical")
+            return {
+                "found": False,
+                "critical": True,
+                "reason": critical,
+                "instruction": "Call hand_off_to_coordinator now with the facts and the exact rider text.",
+            }
+        rule, info = store.recall(**facts)
+        case["memory"] = info
+        where = SOURCE_LABEL[info["source"]]
+        if info["source"] == "json_fallback":
+            _event(case, f"Cognee could not answer ({info.get('note')}); used the local audit file", "error")
+        if rule is None:
+            _event(case, f"Asked {where}: no learned procedure for these facts ({info['seconds']}s)", "recall")
+            return {
+                "found": False,
+                "instruction": "Call hand_off_to_coordinator now with the facts and the exact rider text.",
+            }
+        case["rule_used"], case["rule_action"] = rule["rule_id"], rule["action"]
+        _event(
+            case,
+            f"Recalled {rule['rule_id']} from {where} in {info['seconds']}s: {rule['action_label']} "
+            f"(learned from {rule['source_case']['call_id']})",
+            "recall",
+        )
         return {
-            "coordinator_actions": case["actions"],
-            "allowed_actions": store.ACTIONS,
-            "instruction": "Call save_procedure with this case's verified facts as conditions and the action ID she chose.",
+            "found": True,
+            "rule_id": rule["rule_id"],
+            "action": rule["action"],
+            "action_label": rule["action_label"],
+            "learned_from_call": rule["source_case"]["call_id"],
+            "draft_request_needed": rule["action"] in store.NEEDS_DRAFT,
+            "instruction": "Follow this procedure. Do not call hand_off_to_coordinator. Answer with handled_by='learned_procedure'.",
         }
 
-    def save(proposed: dict) -> dict:
-        r = store.save(proposed, source_case={**case["facts"], "call_id": call_id}, observed_actions=case["actions"])
-        if r.get("saved"):
-            case["rule_saved"] = r["rule_id"]
-            _event(case, f"Procedure {r['rule_id']} validated against her actions and saved", "learn")
+    def hand_off(facts: dict) -> dict:
+        if case["rule_used"]:  # the agent may not stop for a human when a learned procedure applies
+            return {"error": f"Procedure {case['rule_used']} applies to this case. Follow it; do not hand off."}
+        if case["handoffs"] == 0:  # H may repeat a tool call; count and announce the handoff once
+            facts["policy_id"] = _policy_id(facts.get("policy_id", ""))
+            for k in store.FACT_KEYS:  # the facts memory was asked about stay authoritative
+                if k in case["facts"]:
+                    facts.pop(k, None)
+            case["facts"].update(facts)
+            case["handoffs"] = 1
+            critical = case.get("critical")
+            case["stop"] = (
+                {"reason": "critical", "text": f"Critical: {critical}. A human decides these every time."}
+                if critical
+                else {"reason": "no_learned_procedure", "text": "No learned procedure for this situation yet."}
+            )
+            case["status"] = "awaiting_coordinator"
+            _event(case, f"H stopped for the coordinator. {case['stop']['text']}", "handoff")
+        if not _waiters.setdefault(call_id, threading.Event()).wait(HANDOFF_TIMEOUT_S):
+            _event(case, "Coordinator did not respond in time", "error")
+            return {"error": "The coordinator did not respond. Answer with handled_by='human_review'."}
+        chosen = next((a["action"] for a in case["actions"] if a["kind"] == "choice"), None)
+        if case["status"] == "awaiting_coordinator":
+            case["status"] = "learning"
+            _event(case, "Coordinator's action trace returned to H", "handoff")
+        result = {
+            "coordinator_actions": case["actions"],
+            "chosen_action": chosen,
+            "draft_request_needed": chosen in store.NEEDS_DRAFT,
+        }
+        if case.get("critical"):
+            result["instruction"] = (
+                "This is a critical case and is never automated. Do NOT call save_procedure. "
+                "Answer now with handled_by='coordinator_handoff'."
+            )
         else:
-            _event(case, f"Proposed procedure rejected: {r['error']}", "error")
+            result["instruction"] = (
+                f"Call save_procedure once: conditions equal to this case's verified facts, action '{chosen}'. "
+                "Then answer with handled_by='coordinator_handoff'."
+            )
+        return result
+
+    def on_memory(rule_id: str, result: dict) -> None:
+        cloud = result.get("cloud")
+        if cloud:  # second report: the display copy in Cognee Cloud
+            if cloud["status"] == "pushed":
+                _event(case, f"Cognee Cloud updated with {rule_id}: {cloud['nodes']} nodes, {cloud['edges']} edges in {cloud['seconds']}s", "learn")
+            else:
+                _event(case, f"Cognee Cloud was not updated ({cloud['error']}); local memory is unaffected", "error")
+        elif result["status"] == "stored":
+            _event(case, f"Cognee stored {rule_id} in {result['seconds']}s", "learn")
+        elif result["status"] == "failed":
+            _event(case, f"Cognee could not store {rule_id} ({result['error']}); it is kept in the local audit file", "error")
+
+    def save(proposed: dict) -> dict:
+        r = store.save(
+            proposed,
+            source_case={**case["facts"], "call_id": call_id},
+            observed_actions=case["actions"],
+            on_memory=on_memory,
+        )
+        if r.get("saved"):
+            if not case["rule_saved"]:
+                _event(case, f"Procedure {r['rule_id']} validated against her actions and saved; writing it to Cognee", "learn")
+            case["rule_saved"] = r["rule_id"]
+        else:
+            _event(case, f"Procedure not saved: {r['error']}", "info" if case.get("critical") else "error")
         return r
 
     def on_session(sid: str, url: str | None) -> None:
@@ -122,27 +232,60 @@ def _run(call_id: str) -> None:
         )
         case["meta"] = meta
         if outcome is None:
-            case["status"] = "human_review"
-            _event(case, f"H gave no valid answer ({meta.get('status')}): routed to human review", "error")
+            _human_review(case, "no_answer", f"H gave no valid answer ({meta.get('status')}).")
             return
         outcome.policy_id = _policy_id(outcome.policy_id)
-        case["outcome"] = outcome.model_dump()
+        out = outcome.model_dump()
         for k in ("policy_id", "policyholder", "case_type", "coverage", "estimate_state", "rider_code", "rider_excerpt"):
-            if getattr(outcome, k):
-                case["facts"].setdefault(k, getattr(outcome, k))
+            if out.get(k):
+                case["facts"].setdefault(k, out[k])
+        case["outcome"] = out
         if not outcome.policy_found or outcome.handled_by == "human_review":
-            case["status"] = "human_review"
-            _event(case, "Policy lookup failed or was ambiguous: routed to human review", "error")
+            _human_review(case, "lookup_failed", "The policy lookup failed or was ambiguous, so GuardianDesk did not act.")
             return
+
+        # What happened is read from the tool calls, not from what H says happened.
+        chosen = next((a["action"] for a in case["actions"] if a["kind"] == "choice"), None)
+        coordinator_saved = any(a["kind"] == "save" for a in case["actions"])
+        if case["rule_used"] and not case["handoffs"]:
+            path, action = "learned_procedure", case["rule_action"]
+        elif case["handoffs"] and coordinator_saved:
+            path, action = "coordinator_handoff", chosen
+        else:
+            _human_review(case, "no_decision", "H finished without a recalled procedure or a coordinator decision.")
+            return
+        out.update(
+            handled_by=path,
+            action=action,
+            rule_id=case["rule_used"] or case["rule_saved"] or "",
+            customer_response=store.REPLIES[action],  # fixed wording: never claims anything was sent
+        )
+        if action in store.NEEDS_DRAFT:
+            out["draft_request"] = out.get("draft_request") or _fallback_draft(case["facts"])
+            tickets.add_internal_note(call_id, "UNSENT DRAFT (needs coordinator approval)\n\n" + out["draft_request"])
+        else:
+            out["draft_request"] = ""
         case["status"] = "done"
-        if outcome.draft_request:
-            tickets.add_internal_note(call_id, "UNSENT DRAFT (needs coordinator approval)\n\n" + outcome.draft_request)
-        _event(case, f"H finished in {meta['seconds']}s ({outcome.handled_by.replace('_', ' ')})", "h")
-    except Exception as exc:  # demo must degrade to a human, never crash
-        case["status"] = "human_review"
+        _event(case, f"H finished in {meta['seconds']}s ({path.replace('_', ' ')})", "h")
+    except Exception as exc:  # the demo must degrade to a human, never crash
         case["error"] = f"{type(exc).__name__}: {exc}"[:300]
-        _event(case, f"Error: {case['error']}: routed to human review", "error")
+        _human_review(case, "error", case["error"])
         traceback.print_exc()
+
+
+_call_seq = 0
+
+
+def _next_call_number() -> int:
+    """Number calls after any call a learned procedure already names, so IDs stay unique across restarts."""
+    global _call_seq
+    learned_from = [
+        int(m.group(1))
+        for r in store.all_rules()
+        if (m := re.fullmatch(r"call-(\d+)", r["source_case"].get("call_id") or ""))
+    ]
+    _call_seq = max([_call_seq, *learned_from]) + 1
+    return _call_seq
 
 
 class NewCall(BaseModel):
@@ -156,7 +299,7 @@ def new_call(body: NewCall) -> dict:
     if not transcript:
         raise HTTPException(400, "No transcript")
     with _lock:
-        call_id = f"call-{len(CASES) + 1:03d}"
+        call_id = f"call-{_next_call_number():03d}"
         CASES[call_id] = {
             "call_id": call_id,
             "transcript": transcript,
@@ -170,7 +313,11 @@ def new_call(body: NewCall) -> dict:
             "events": [],
             "outcome": None,
             "rule_used": None,
+            "rule_action": None,
             "rule_saved": None,
+            "critical": None,  # why this case always needs a human, if it does
+            "stop": None,      # why H stopped for a human: {"reason", "text"}
+            "memory": None,    # how memory answered: {"source", "seconds", "distance", "text", "note"}
             "session_id": None,
             "agent_view_url": None,
         }
@@ -213,7 +360,7 @@ def record_action(call_id: str, body: Action) -> dict:
 
 @app.post("/api/transcribe")
 async def transcribe(file: UploadFile) -> dict:
-    """Staged call recording -> transcript, with ElevenLabs Scribe."""
+    """Call audio (a staged recording or a browser microphone capture) -> transcript, with ElevenLabs Scribe."""
     key = os.environ.get("ELEVENLABS_API_KEY")
     if not key:
         raise HTTPException(503, "ELEVENLABS_API_KEY is not set")
@@ -230,15 +377,28 @@ async def transcribe(file: UploadFile) -> dict:
     return {"transcript": r.json().get("text", "")}
 
 
+class Question(BaseModel):
+    question: str
+
+
+@app.post("/api/memory/ask")
+def ask_memory(body: Question) -> dict:
+    """Ask Cognee, in plain English, what GuardianDesk has learned. For the demo, not the call flow."""
+    return memory.ask(body.question)
+
+
 @app.get("/api/state")
 def state() -> dict:
+    mem = memory.status()
     return {
         "cases": list(CASES.values()),
         "rules": store.all_rules(),
         "actions": store.ACTIONS,
+        "memory": mem,
         "integrations": {
             "zendesk": tickets.configured(),
             "elevenlabs": bool(os.environ.get("ELEVENLABS_API_KEY")),
+            "cognee": bool(mem["enabled"]),
         },
     }
 
@@ -247,11 +407,12 @@ def state() -> dict:
 def reset() -> dict:
     if any(c["status"] in ("running", "awaiting_coordinator", "learning") for c in CASES.values()):
         raise HTTPException(409, "A call is still in progress")
+    global _call_seq
     CASES.clear()
     _waiters.clear()
     tickets.reset()
-    store.clear()
-    return {"ok": True}
+    _call_seq = 0
+    return {"ok": True, "memory_error": store.clear()}
 
 
 @app.get("/")
