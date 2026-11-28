@@ -310,3 +310,21 @@ def ask(question: str, timeout: float = 60) -> dict:
         return {"ok": True, "answer": _submit(_ask(question), timeout), "error": None}
     except Exception as exc:
         return {"ok": False, "answer": "", "error": _describe(exc)}
+
+
+async def _graph() -> str:
+    async with _lock:
+        if _cognee is None:
+            raise RuntimeError(_state["error"] or "Cognee is not available")
+        target = ROOT / "data" / "cognee" / "graph.html"
+        return await _cognee.visualize_graph(str(target), include_session_events=False, dataset=DATASET)
+
+
+def graph_html(timeout: float = 45) -> dict:
+    """Cognee's own drawing of the local memory, as a web page. Returns {"ok", "html", "error"}."""
+    if not _state["enabled"]:
+        return {"ok": False, "html": "", "error": _state["error"] or "Cognee is off"}
+    try:
+        return {"ok": True, "html": _submit(_graph(), timeout) or "", "error": None}
+    except Exception as exc:
+        return {"ok": False, "html": "", "error": _describe(exc)}

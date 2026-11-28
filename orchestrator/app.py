@@ -591,6 +591,37 @@ WATCHER = r'''
 '''
 
 
+GRAPH_WAITING = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="refresh" content="3">
+<title>GuardianDesk memory</title></head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f1117;color:#e6e6ef;font:16px/1.5 -apple-system,'Segoe UI',Inter,sans-serif">
+<div style="text-align:center;max-width:460px;padding:24px"><div style="font-size:13px;letter-spacing:1px;text-transform:uppercase;color:#9d86e8">GuardianDesk memory · Cognee</div>
+<h1 style="font-size:24px;margin:10px 0">{headline}</h1><p style="color:#a5a8b6;margin:0">{detail}</p></div></body></html>"""
+GRAPH_LABEL = (  # says where the drawing comes from, then fades so it never covers Cognee's own controls
+    "<style>@keyframes gdfade{{to{{opacity:0;visibility:hidden}}}}</style>"
+    '<div onclick="this.remove()" style="position:fixed;left:12px;bottom:12px;z-index:99999;background:#16181dcc;color:#fff;'
+    "border-radius:8px;padding:7px 12px;font:13px/1.3 -apple-system,'Segoe UI',Inter,sans-serif;animation:gdfade .6s 6s forwards\">"
+    "GuardianDesk memory · {count} learned · drawn by Cognee from this machine's store</div>"
+)
+
+
+@app.get("/graph")
+def memory_graph() -> HTMLResponse:
+    """Cognee's drawing of what GuardianDesk has learned. Empty after Reset; it fills in by itself once a procedure is stored."""
+    rules = store.all_rules()
+    stored = [r for r in rules if (r.get("memory") or {}).get("status") == "stored"]
+    if not stored:
+        writing = any((r.get("memory") or {}).get("status") == "pending" for r in rules)
+        if writing:
+            return HTMLResponse(GRAPH_WAITING.format(headline="Writing to memory…", detail="Cognee is storing what GuardianDesk just learned. This page updates by itself."))
+        return HTMLResponse(GRAPH_WAITING.format(headline="Nothing learned yet", detail="This page fills in by itself when a coordinator teaches GuardianDesk something."))
+    drawn = memory.graph_html()
+    if not drawn["ok"] or not drawn["html"]:
+        return HTMLResponse(GRAPH_WAITING.format(headline="The graph is not ready", detail=f"Cognee could not draw it yet ({drawn['error']}). Trying again."), status_code=503)
+    label = GRAPH_LABEL.format(count=f"{len(stored)} procedure" + ("" if len(stored) == 1 else "s"))
+    return HTMLResponse(re.sub(r"(<body[^>]*>)", lambda m: m.group(1) + label, drawn["html"], count=1))
+
+
 @app.get("/portal")
 def watched_portal() -> HTMLResponse:
     """The legacy portal with GuardianDesk's watcher added, for the coordinator to work in while it takes notes.

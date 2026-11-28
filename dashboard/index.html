@@ -107,7 +107,7 @@
   <section>
     <div class="card" id="reviewCard"><h2>Coordinator review</h2><div id="review" class="mute">Nothing waiting for you.</div></div>
     <div class="card"><h2>Result for this call</h2><div id="result" class="mute">—</div></div>
-    <div class="card"><h2>Learned procedures</h2><div id="rules" class="mute">None yet. GuardianDesk learns from what the coordinator does.</div></div>
+    <div class="card"><h2>Learned procedures <a id="graphLink" href="/graph" target="gd-graph" style="float:right;text-transform:none;letter-spacing:0;font-size:13px">See it in Cognee's graph ↗</a></h2><div id="rules" class="mute">None yet. GuardianDesk learns from what the coordinator does.</div></div>
   </section>
 </main>
 <footer>All people, policies and hospitals are fictional. Nothing is sent or paid without a human: drafts stay unsent and the portal PIN is never given to the agent.</footer>
@@ -230,6 +230,11 @@ function render() {
   $('pE').className = 'pill' + (S.integrations?.elevenlabs ? ' on' : ''); $('pE').textContent = 'ElevenLabs' + (S.integrations?.elevenlabs ? '' : ' (transcript fixture)');
   $('audioWrap').style.display = S.integrations?.elevenlabs ? '' : 'none';
   $('pC').className = 'pill' + (S.integrations?.cognee ? ' on' : ''); $('pC').textContent = 'Cognee' + (S.integrations?.cognee ? '' : ' (off: local file)');
+  // The graph to show is the team's Cognee Cloud workspace, which the app pushes to after each learned procedure.
+  // Without Cloud keys the link falls back to Cognee's local drawing at /graph.
+  const cloudGraph = Boolean(S.memory?.cloud?.configured);
+  $('graphLink').href = cloudGraph ? 'https://platform.cognee.ai/knowledge-graph' : '/graph';
+  $('graphLink').textContent = cloudGraph ? 'Open the Cognee Cloud graph ↗' : "See it in Cognee's graph ↗";
   $('pI').className = 'pill' + (S.integrations?.incident_io ? ' on' : ''); $('pI').textContent = 'incident.io' + (S.integrations?.incident_io ? '' : ' (simulated)');
   if (S.cases.length > known) sel = S.cases[S.cases.length - 1].call_id;   // follow the newest call, wherever it was placed
   known = S.cases.length;

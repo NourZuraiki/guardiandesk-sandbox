@@ -113,16 +113,18 @@ Say this plainly if a judge asks.
 
 ## Showing the Cognee graph
 
-Show it during the second call's wait. That is a minute with nothing to do, and it is the moment the audience wants to know whether anything was really learned.
+The graph to show is our Cognee Cloud workspace, at `platform.cognee.ai/knowledge-graph`. The app copies what it learns there after every taught procedure. Show it during the second call's wait: that is a minute with nothing to do, and it is the moment the audience wants to know whether anything was really learned.
 
-1. Before the pitch, open your Cognee Cloud workspace in a third tab, on the graph for the dataset `guardiandesk_procedures`. Leave it open and signed in.
-2. After **Save draft**, watch the coordinator log for "Cognee Cloud updated with R-001: ... nodes, ... edges". It arrives about 30 seconds after Save, which is around when the second call has just been placed.
-3. Switch to the Cognee tab and refresh. Point at the new procedure and what it is connected to: the call it was learned on, the policy, Rider 8B, and her reason.
+1. Before the pitch, sign in to Cognee Cloud in the same Chrome. On the coordinator view, click **Open the Cognee Cloud graph** in the "Learned procedures" card. It opens the Knowledge Graph page in its own tab. Leave it open.
+2. After **Save draft**, watch the coordinator log for "Cognee Cloud updated with R-001: ... nodes, ... edges". It arrives about 30 seconds after Save, around when the second call has just been placed.
+3. Switch to the Cognee tab and refresh it. The page opens on **Domains**. Click **Entities** at the top to get down to what was learned, or type a word such as "estimate" in **Find entity, type...**.
 4. Say: "This is what it just learned, and where it came from." Switch back before the second call finishes, about a minute after it was placed.
 
-Check two things before you rely on this, because nobody has rehearsed it yet:
-- What the Cloud graph looks like after a run, and that a refresh shows the new procedure.
-- What else is in it. **Reset** clears the local memory only, so the Cloud copy still holds every earlier rehearsal. If it looks cluttered, clear that dataset in Cognee Cloud before the pitch.
+Rehearse this once, because nobody has yet:
+- Check what the **Entities** level shows after a run, and that the search finds the procedure.
+- **Reset** clears the local memory only. The Cloud graph keeps every earlier rehearsal, so it will not start empty. If it looks cluttered, clear the dataset in Cognee Cloud before the pitch.
+
+If the Cloud keys are not in `.env`, the same link opens Cognee's own drawing of the local memory at `/graph` instead. That one does start empty after **Reset**.
 
 ## Optional proof that it is in Cognee
 

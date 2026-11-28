@@ -75,6 +75,7 @@ The UI polls `GET /api/state` and posts to four endpoints. Fields are only ever 
 | `POST /api/calls` | `{"transcript": "..."}` or `{"policy": "UK-88412"}` for a prepared transcript | Starts one H session. Returns `{"call_id"}` |
 | `POST /api/cases/{call_id}/actions` | `{"kind": "open_evidence"}`, `{"kind": "choice", "action": "<id>"}`, `{"kind": "reason", "text": "..."}`, `{"kind": "portal", "text": "..."}`, `{"kind": "save"}` | Records one coordinator action. `reason` is her answer to "why?"; `portal` is a step the portal watcher saw. `save` returns the trace to H. Only while the case is `awaiting_coordinator` |
 | `GET /portal?policy=UK-88412&nomodal=1&watch=<call id>` | none | The legacy portal with a recording bar. Each tab, button and field the coordinator uses is sent to that case as a `portal` action. The PIN is never read |
+| `GET /graph` | none | Cognee's own graph of the local memory, as a page. Says "Nothing learned yet" after a reset and redraws itself once a procedure is stored |
 | `GET /api/voice/{name}` | none | GuardianDesk's spoken lines as ElevenLabs audio: `stuck`, and `why_<action id>`. The text is in `prompts` in the state |
 | `GET /api/staged-call` | none | The staged recording (mp3), for the caller page's no-microphone fallback. 404 where the build has none |
 | `POST /api/memory/ask` | `{"question": "..."}` | Plain-English answer from Cognee about what has been learned (about 3 seconds) |

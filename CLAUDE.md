@@ -94,7 +94,7 @@ See the [incident.io implementation plan](docs/superpowers/plans/2026-11-28-inci
 - `orchestrator/store.py` learned procedures: validate, save, recall, critical-case check, fixed replies
 - `orchestrator/tickets.py` Zendesk tickets; simulated and labelled as such when no Zendesk keys are set
 - `orchestrator/app.py` FastAPI app: calls, coordinator action capture, Scribe upload, state
-- `orchestrator/memory.py` Cognee on its own thread: remember, recall, forget, ask
+- `orchestrator/memory.py` Cognee on its own thread: remember, recall, forget, ask, and the graph page at `/graph`
 - `dashboard/index.html` the coordinator screen
 - `dashboard/call.html` the caller's side, at `/call`: microphone button, staged-recording and upload fallbacks, and the calls side by side
 - `.env` keys (gitignored): `HAI_API_KEY`, `LLM_API_KEY` (OpenAI, for Cognee), `ELEVENLABS_API_KEY`, `ZENDESK_SUBDOMAIN`, `ZENDESK_EMAIL`, `ZENDESK_API_TOKEN`
