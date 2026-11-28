@@ -54,6 +54,13 @@
   .recbar[hidden] { display:none; }
   .recdot { flex:none; width:11px; height:11px; border-radius:50%; background:#fff; animation:blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity:.25; } }
+  /* A critical case raises an incident: flash until a person has dealt with the case. */
+  .incident { display:flex; align-items:center; gap:10px; background:var(--rec); color:#fff; font-weight:600; padding:10px 12px; border-radius:8px; margin:0 0 10px; }
+  .incident a { color:#fff; } .incident .small { font-weight:400; opacity:.9; }
+  .incident.live { animation:incflash 0.9s steps(2) infinite; }
+  @keyframes incflash { 50% { background:#e2574c; box-shadow:0 0 0 4px #b3261e33; } }
+  body.incident-live::before { content:""; position:fixed; inset:0; border:6px solid var(--rec); pointer-events:none; z-index:39; animation:blink 0.9s steps(2) infinite; }
+  @media (prefers-reduced-motion: reduce) { .incident.live, body.incident-live::before { animation:none; } }
   #reviewCard { scroll-margin-top:64px; }
   #reviewCard.teaching { border-color:var(--rec); box-shadow:0 0 0 3px #b3261e22; }
   .stuck { background:var(--badbg); border-left:3px solid var(--rec); padding:8px 12px; border-radius:6px; margin:8px 0; font-weight:600; }
@@ -76,6 +83,7 @@
   <span class="pill" id="pZ">Zendesk</span>
   <span class="pill" id="pE">ElevenLabs</span>
   <span class="pill" id="pC">Cognee</span>
+  <span class="pill" id="pI">incident.io</span>
 </header>
 <div class="recbar" id="recbar" hidden><span class="recdot"></span><span id="recText"></span></div>
 <main>
@@ -222,6 +230,7 @@ function render() {
   $('pE').className = 'pill' + (S.integrations?.elevenlabs ? ' on' : ''); $('pE').textContent = 'ElevenLabs' + (S.integrations?.elevenlabs ? '' : ' (transcript fixture)');
   $('audioWrap').style.display = S.integrations?.elevenlabs ? '' : 'none';
   $('pC').className = 'pill' + (S.integrations?.cognee ? ' on' : ''); $('pC').textContent = 'Cognee' + (S.integrations?.cognee ? '' : ' (off: local file)');
+  $('pI').className = 'pill' + (S.integrations?.incident_io ? ' on' : ''); $('pI').textContent = 'incident.io' + (S.integrations?.incident_io ? '' : ' (simulated)');
   if (S.cases.length > known) sel = S.cases[S.cases.length - 1].call_id;   // follow the newest call, wherever it was placed
   known = S.cases.length;
   const teaching = S.cases.find(x => x.status === 'awaiting_coordinator' && !x.critical);
@@ -234,9 +243,14 @@ function render() {
   if (teaching) $('recText').textContent = `RECORDING · GuardianDesk has not seen this kind of case before (${teaching.call_id}). It is noting each step you take, and why.`;
   const c = S.cases.find(x => x.call_id === sel);
   $('calls').innerHTML = S.cases.map(x => `<button class="${x.call_id === sel ? 'sel' : ''}" onclick="sel='${x.call_id}';render()">${x.call_id} <span class="badge ${STATUS[x.status][0]}">${STATUS[x.status][1]}</span></button>`).join('');
-  if (!c) { $('call').innerHTML = '<p class="mute">Start a call to begin.</p>'; $('events').innerHTML = '<span class="mute">No call yet.</span>'; $('review').innerHTML = 'Nothing waiting for you.'; $('review').className = 'mute'; $('result').innerHTML = '—'; renderRules(null); return; }
+  if (!c) { document.body.classList.remove('incident-live'); $('call').innerHTML = '<p class="mute">Start a call to begin.</p>'; $('events').innerHTML = '<span class="mute">No call yet.</span>'; $('review').innerHTML = 'Nothing waiting for you.'; $('review').className = 'mute'; $('result').innerHTML = '—'; renderRules(null); return; }
   const f = c.facts || {}, busy = ['running','learning'].includes(c.status);
-  $('call').innerHTML = `
+  const inc = c.incident, incLive = Boolean(inc) && c.status !== 'done';   // stops flashing once a person has dealt with it
+  document.body.classList.toggle('incident-live', incLive);
+  const incHtml = inc ? `<div class="incident ${incLive ? 'live' : ''}" role="alert"><span class="recdot"></span><div>INCIDENT RAISED · ${inc.url ? `<a href="${esc(inc.url)}" target="_blank">${esc(inc.reference)} ↗</a>` : esc(inc.reference)}
+      <div class="small">${esc(inc.title)}</div>
+      <div class="small">${inc.error ? esc(inc.error) + '. Shown here only.' : (inc.simulated ? 'Simulated: incident.io is not configured.' : 'Raised in incident.io at ' + esc(inc.at) + '.')}</div></div></div>` : '';
+  $('call').innerHTML = incHtml + `
     <blockquote class="quote">${esc(c.transcript)}</blockquote>
     <p class="small mute">Transcript source: ${esc(c.transcript_source)}</p>
     <dl class="kv">

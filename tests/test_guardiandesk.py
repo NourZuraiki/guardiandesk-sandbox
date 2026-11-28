@@ -5,6 +5,7 @@ A scripted stand-in plays H, so these need no API credits and never touch Cognee
     python -m unittest discover -s tests -v
 """
 
+import os
 import tempfile
 import time
 import unittest
@@ -15,7 +16,7 @@ from orchestrator import memory
 
 memory.start = lambda: None  # tests must never open the live Cognee store
 
-from orchestrator import app, store, tickets  # noqa: E402
+from orchestrator import app, incidents, store, tickets  # noqa: E402
 from orchestrator.h_agent import CallOutcome  # noqa: E402
 
 A = {"case_type": "hospital_admission", "coverage": "covered", "estimate_state": "missing"}
@@ -46,6 +47,7 @@ class Base(unittest.TestCase):
         app.CASES.clear()
         app._waiters.clear()
         tickets.reset()
+        incidents.reset()
         self.log = {}
 
     def run_call(self, script, coordinator_action=None):
@@ -123,6 +125,19 @@ class WhenTheAgentStops(Base):
             self.assertIsNone(c["memory"])  # memory is not consulted for critical cases
             self.assertIn("Do NOT call save_procedure", self.log["handoff"]["instruction"])
             self.assertEqual(c["outcome"]["draft_request"], "")
+            self.assertTrue(c["incident"]["simulated"])  # no incident.io key in tests: labelled, not sent
+            self.assertEqual(sum("Incident" in e["text"] for e in c["events"]), 1)
+
+    def test_only_a_critical_case_raises_an_incident(self):
+        c = self.run_call(self.first_call, "request_written_estimate")
+        self.assertIsNone(c["incident"])
+
+    def test_incident_io_failure_keeps_a_local_incident_and_never_raises(self):
+        with mock.patch.dict(os.environ, {"INCIDENT_IO_API_KEY": "k"}), \
+             mock.patch.object(incidents.httpx, "post", side_effect=incidents.httpx.ConnectError("offline")) as post:
+            inc = incidents.create("call-900", "UK-99204", "an exclusion applies to this policy")
+        self.assertEqual((inc["simulated"], inc["url"], post.call_args.kwargs["json"]["mode"]), (True, None, "test"))
+        self.assertIn("incident.io was not reached", inc["error"])
 
     def test_failed_lookup_missing_answer_and_crash_go_to_review(self):
         c = self.run_call(lambda kw: outcome("human_review", found=False))

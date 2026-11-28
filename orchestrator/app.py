@@ -29,7 +29,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
-from . import memory, store, tickets
+from . import incidents, memory, store, tickets
 from .h_agent import run_call
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -173,6 +173,11 @@ def _run(call_id: str) -> None:
         if critical:
             case["critical"] = critical
             _event(case, f"Critical case: {critical}. A human decides these every time, so memory is not used", "critical")
+            if case["incident"] is None:  # H may repeat a tool call; raise the incident once
+                inc = incidents.create(call_id, case["spoken_policy"], critical, (case["ticket"] or {}).get("id", ""))
+                case["incident"] = inc
+                where = "simulated, incident.io not configured" if inc["simulated"] and not inc["error"] else inc["error"] or "incident.io"
+                _event(case, f"Incident {inc['reference']} raised ({where})", "critical")
             return {
                 "found": False,
                 "critical": True,
@@ -391,6 +396,7 @@ def new_call(body: NewCall) -> dict:
             "rule_saved": None,
             "spoken_policy": _spoken_policy(transcript),  # read from the transcript by the app
             "critical": None,  # why this case always needs a human, if it does
+            "incident": None,  # raised for a critical case: {"reference", "title", "simulated", "url", "error", "at"}
             "stop": None,      # why H stopped for a human: {"reason", "text"}
             "memory": None,    # how memory answered: {"source", "seconds", "distance", "text", "note"}
             "session_id": None,
@@ -495,6 +501,7 @@ def state() -> dict:
         "memory": mem,
         "integrations": {
             "zendesk": tickets.configured(),
+            "incident_io": incidents.configured(),
             "elevenlabs": bool(os.environ.get("ELEVENLABS_API_KEY")),
             "cognee": bool(mem["enabled"]),
         },
@@ -509,6 +516,7 @@ def reset() -> dict:
     CASES.clear()
     _waiters.clear()
     tickets.reset()
+    incidents.reset()
     _call_seq = 0
     return {"ok": True, "memory_error": store.clear()}
 
