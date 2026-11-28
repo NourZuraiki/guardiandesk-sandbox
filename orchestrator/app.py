@@ -10,6 +10,7 @@ the review card, and let H derive a procedure that the store validates.
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 import traceback
@@ -49,6 +50,12 @@ FIXTURES = {
 }
 
 
+def _policy_id(raw: str) -> str:
+    """Speech-to-text writes "UK88412"; the portal and our records use "UK-88412"."""
+    m = re.fullmatch(r"\s*([A-Za-z]{2})[\s-]?(\d{5})\s*", raw or "")
+    return f"{m.group(1).upper()}-{m.group(2)}" if m else raw
+
+
 def _event(case: dict, text: str, kind: str = "info") -> None:
     case["events"].append({"t": time.strftime("%H:%M:%S"), "kind": kind, "text": text})
 
@@ -73,6 +80,7 @@ def _run(call_id: str) -> None:
         return r
 
     def hand_off(facts: dict) -> dict:
+        facts["policy_id"] = _policy_id(facts.get("policy_id", ""))
         case["facts"].update(facts)
         case["handoffs"] += 1
         case["status"] = "awaiting_coordinator"
@@ -117,6 +125,7 @@ def _run(call_id: str) -> None:
             case["status"] = "human_review"
             _event(case, f"H gave no valid answer ({meta.get('status')}): routed to human review", "error")
             return
+        outcome.policy_id = _policy_id(outcome.policy_id)
         case["outcome"] = outcome.model_dump()
         for k in ("policy_id", "policyholder", "case_type", "coverage", "estimate_state", "rider_code", "rider_excerpt"):
             if getattr(outcome, k):

@@ -187,4 +187,19 @@ def run_call(
         "error": result.error,
     }
     outcome = result.answer if isinstance(result.answer, CallOutcome) else None
+    # The wait can return on "idle" a moment before the answer is readable (seen
+    # live on 28 Nov). Re-read the session's answer for a few seconds before giving up.
+    for _ in range(6):
+        if outcome is not None:
+            break
+        try:
+            changes = client.sessions.get_session_changes(session.id, from_index=0, include_events=False)
+            raw = changes.model_dump().get("answer") if changes is not None else None
+            if raw:
+                outcome = CallOutcome.model_validate(raw)
+                meta["answer_recovered"] = True
+                break
+        except Exception as exc:
+            meta["answer_error"] = f"{type(exc).__name__}: {exc}"[:200]
+        time.sleep(2)
     return outcome, meta
