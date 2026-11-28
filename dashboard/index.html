@@ -61,6 +61,17 @@
   @keyframes incflash { 50% { background:#e2574c; box-shadow:0 0 0 4px #b3261e33; } }
   body.incident-live::before { content:""; position:fixed; inset:0; border:6px solid var(--rec); pointer-events:none; z-index:39; animation:blink 0.9s steps(2) infinite; }
   @media (prefers-reduced-motion: reduce) { .incident.live, body.incident-live::before { animation:none; } }
+  .now { margin:14px 20px 0; padding:14px 18px; border-radius:12px; background:#ece8f8; color:var(--brand); display:flex; align-items:center; gap:14px; }
+  .now b { font-size:24px; line-height:1.15; font-weight:800; display:block; }
+  .now span.sub { font-size:14px; opacity:.9; }
+  .now.red { background:var(--rec); color:#fff; } .now.green { background:var(--ok); color:#fff; } .now.amber { background:var(--warnbg); color:var(--warn); }
+  .now .spin { border-color:currentColor; border-right-color:transparent; width:16px; height:16px; }
+  .now a { color:inherit; margin-left:auto; white-space:nowrap; font-weight:600; }
+  .steps4 { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 12px; }
+  .steps4 span { font-size:12px; font-weight:700; padding:5px 10px; border-radius:99px; background:#eee9df; color:var(--mute); }
+  .steps4 span.on { background:var(--rec); color:#fff; } .steps4 span.ok { background:var(--okbg); color:var(--ok); }
+  details { margin-top:8px; } summary { cursor:pointer; font-weight:600; }
+  @media (max-width: 900px) { .now { margin:12px 16px 0; } }
   #reviewCard { scroll-margin-top:64px; }
   #reviewCard.teaching { border-color:var(--rec); box-shadow:0 0 0 3px #b3261e22; }
   .stuck { background:var(--badbg); border-left:3px solid var(--rec); padding:8px 12px; border-radius:6px; margin:8px 0; font-weight:600; }
@@ -86,31 +97,29 @@
   <span class="pill" id="pI">incident.io</span>
 </header>
 <div class="recbar" id="recbar" hidden><span class="recdot"></span><span id="recText"></span></div>
+<div class="now" id="now"><div><b>Waiting for a call</b><span class="sub">Place one from the caller tab.</span></div></div>
 <main>
   <section>
     <div class="card">
-      <h2>Incoming call</h2>
+      <h2>Call</h2>
       <div class="row">
         <button class="primary" onclick="newCall('UK-88412')">New call · UK-88412</button>
-        <button onclick="newCall('UK-99204')">New call · UK-99204 (different case)</button>
-        <label class="row small" id="audioWrap" style="display:none">
-          <input type="file" id="audio" accept="audio/*" onchange="fromAudio(this)"> staged recording
-        </label>
+        <button onclick="newCall('UK-99204')" title="Graham Whitlock: a cardiac exclusion applies, so a person decides every time">New call · UK-99204 (excluded)</button>
         <span class="sp" style="flex:1"></span>
         <button onclick="resetAll()" title="Clear calls and learned procedures">Reset</button>
       </div>
       <div class="calls" id="calls" style="margin-top:10px"></div>
       <div id="call"></div>
     </div>
-    <div class="card"><h2>What happened</h2><div class="events" id="events"><span class="mute">No call yet.</span></div></div>
+    <div class="card"><h2>Audit trail</h2><div class="events" id="events"><span class="mute">No call yet.</span></div></div>
   </section>
   <section>
-    <div class="card" id="reviewCard"><h2>Coordinator review</h2><div id="review" class="mute">Nothing waiting for you.</div></div>
-    <div class="card"><h2>Result for this call</h2><div id="result" class="mute">—</div></div>
-    <div class="card"><h2>Learned procedures <a id="graphLink" href="/graph" target="gd-graph" style="float:right;text-transform:none;letter-spacing:0;font-size:13px">See it in Cognee's graph ↗</a></h2><div id="rules" class="mute">None yet. GuardianDesk learns from what the coordinator does.</div></div>
+    <div class="card" id="reviewCard"><h2>Your turn</h2><div id="review" class="mute">Nothing waiting for you.</div></div>
+    <div class="card"><h2>Result</h2><div id="result" class="mute">—</div></div>
+    <div class="card"><h2>Learned procedures <a id="graphLink" href="/graph" target="gd-graph" style="float:right;text-transform:none;letter-spacing:0;font-size:13px">See it in Cognee's graph ↗</a></h2><div id="rules" class="mute">Nothing learned yet.</div></div>
   </section>
 </main>
-<footer>All people, policies and hospitals are fictional. Nothing is sent or paid without a human: drafts stay unsent and the portal PIN is never given to the agent.</footer>
+<footer>All data is fictional. Nothing is sent or paid without a person.</footer>
 
 <script>
 let S = { cases: [], rules: [], actions: {} }, sel = null, evidenceOpen = {};
@@ -213,8 +222,8 @@ function whyHtml(chosen, reason) {
 function notesHtml(c) {
   const list = c.actions.length
     ? `<ol>${c.actions.map(a => `<li>${esc(a.label)} <span class="mute small">${a.t}</span></li>`).join('')}</ol>`
-    : '<span class="mute small">Nothing noted yet. Each step you take appears here.</span>';
-  return `<div class="notes"><h3><span class="recdot"></span>GuardianDesk's notes · saved to memory with the procedure</h3>${list}</div>`;
+    : '<span class="mute small">Each step you take appears here.</span>';
+  return `<div class="notes"><h3><span class="recdot"></span>Notes · saved to memory</h3>${list}</div>`;
 }
 async function act(kind, action) {
   if (kind === 'open_evidence') evidenceOpen[sel] = true;
@@ -228,7 +237,6 @@ const STATUS = {
 function render() {
   $('pZ').className = 'pill' + (S.integrations?.zendesk ? ' on' : ''); $('pZ').textContent = 'Zendesk';
   $('pE').className = 'pill' + (S.integrations?.elevenlabs ? ' on' : ''); $('pE').textContent = 'ElevenLabs' + (S.integrations?.elevenlabs ? '' : ' (transcript fixture)');
-  $('audioWrap').style.display = S.integrations?.elevenlabs ? '' : 'none';
   $('pC').className = 'pill' + (S.integrations?.cognee ? ' on' : ''); $('pC').textContent = 'Cognee' + (S.integrations?.cognee ? '' : ' (off: local file)');
   // The graph to show is the team's Cognee Cloud workspace, which the app pushes to after each learned procedure.
   // Without Cloud keys the link falls back to Cognee's local drawing at /graph.
@@ -245,10 +253,12 @@ function render() {
   }
   document.body.classList.toggle('recording', Boolean(teaching));
   $('recbar').hidden = !teaching;
-  if (teaching) $('recText').textContent = `RECORDING · GuardianDesk has not seen this kind of case before (${teaching.call_id}). It is noting each step you take, and why.`;
+  if (teaching) $('recText').textContent = 'RECORDING · noting each step you take, and why';
   const c = S.cases.find(x => x.call_id === sel);
+  $('now').className = 'now ' + nowLine(c)[0];
+  $('now').innerHTML = nowLine(c)[1];
   $('calls').innerHTML = S.cases.map(x => `<button class="${x.call_id === sel ? 'sel' : ''}" onclick="sel='${x.call_id}';render()">${x.call_id} <span class="badge ${STATUS[x.status][0]}">${STATUS[x.status][1]}</span></button>`).join('');
-  if (!c) { document.body.classList.remove('incident-live'); $('call').innerHTML = '<p class="mute">Start a call to begin.</p>'; $('events').innerHTML = '<span class="mute">No call yet.</span>'; $('review').innerHTML = 'Nothing waiting for you.'; $('review').className = 'mute'; $('result').innerHTML = '—'; renderRules(null); return; }
+  if (!c) { document.body.classList.remove('incident-live'); $('call').innerHTML = '<p class="mute">Start a call to begin.</p>'; $('events').innerHTML = '<span class="mute">No call yet.</span>'; $('review').innerHTML = 'Nothing for you to do.'; $('review').className = 'mute'; $('result').innerHTML = '—'; renderRules(null); return; }
   const f = c.facts || {}, busy = ['running','learning'].includes(c.status);
   const inc = c.incident, incLive = Boolean(inc) && c.status !== 'done';   // stops flashing once a person has dealt with it
   document.body.classList.toggle('incident-live', incLive);
@@ -257,14 +267,9 @@ function render() {
       <div class="small">Raised at ${esc(inc.at)}${inc.simulated ? '' : ' in incident.io'}</div></div></div>` : '';
   $('call').innerHTML = incHtml + `
     <blockquote class="quote">${esc(c.transcript)}</blockquote>
-    <p class="small mute">Transcript source: ${esc(c.transcript_source)}</p>
-    <dl class="kv">
-      <dt>Status</dt><dd>${busy ? '<span class="spin"></span>' : ''}<span class="badge ${STATUS[c.status][0]}">${STATUS[c.status][1]}</span></dd>
-      <dt>Ticket</dt><dd>${c.ticket ? (c.ticket.url ? `<a href="${esc(c.ticket.url)}" target="_blank">Zendesk #${esc(c.ticket.id)}</a>` : esc(c.ticket.id)) : '<span class="mute">—</span>'}</dd>
-      <dt>H browser session</dt><dd>${c.agent_view_url ? `<a href="${esc(c.agent_view_url)}" target="_blank">Watch H in the legacy portal ↗</a>` : (c.session_id ? esc(c.session_id) : '<span class="mute">—</span>')}</dd>
-      <dt>Policy</dt><dd>${esc(f.policy_id || '—')} ${f.policyholder ? '· ' + esc(f.policyholder) : ''}</dd>
-      <dt>Verified facts</dt><dd>${f.coverage ? `<span class="badge ${f.coverage === 'covered' ? 'b-ok' : 'b-bad'}">${esc(f.coverage)}</span> <span class="badge ${f.estimate_state === 'missing' ? 'b-warn' : 'b-info'}">estimate ${esc(f.estimate_state)}</span>` : '<span class="mute">H has not read the portal yet</span>'}</dd>
-    </dl>`;
+    <p style="margin:10px 0 4px"><b>${esc(f.policy_id || c.spoken_policy || '')}</b>${f.policyholder ? ' · ' + esc(f.policyholder) : ''}
+      ${f.coverage ? `<span class="badge ${f.coverage === 'covered' ? 'b-ok' : 'b-bad'}">${esc(f.coverage)}</span> <span class="badge ${f.estimate_state === 'missing' ? 'b-warn' : 'b-info'}">estimate ${esc(f.estimate_state)}</span>` : ''}</p>
+    <p class="small mute" style="margin:0">Ticket ${c.ticket ? (c.ticket.url ? `<a href="${esc(c.ticket.url)}" target="_blank">Zendesk #${esc(c.ticket.id)}</a>` : esc(c.ticket.id)) : '—'}${c.agent_view_url ? ` · <a href="${esc(c.agent_view_url)}" target="_blank">Watch H in the legacy portal ↗</a>` : ''}</p>`;
   $('events').innerHTML = c.events.map(e => `<div class="ev-${e.kind}"><span class="t">${e.t}</span>${esc(e.text)}</div>`).join('');
   $('events').scrollTop = 1e6;
 
@@ -276,17 +281,14 @@ function render() {
     const chosen = (c.actions.find(a => a.kind === 'choice') || {}).action;
     const reason = c.actions.find(a => a.kind === 'reason');
     const answering = why.state === 'listening' || why.state === 'transcribing';
-    const stuck = c.critical
-      ? `A person decides cases like this every time: ${esc(c.critical)}. Nothing is learned from this one.`
-      : "I'm stuck: I have no procedure for this situation yet. Show me what you would do, and I'll take notes.";
+    const shown = c.actions.some(a => a.kind === 'portal');
+    const at = !shown && !chosen ? 1 : !chosen ? 2 : !reason ? 3 : 4;   // which step she is on
+    const step = (n, label) => `<span class="${n < at ? 'ok' : n === at ? 'on' : ''}">${n < at ? '✓' : n} ${label}</span>`;
     R.innerHTML = `
-      <p style="margin:0"><b>${esc(f.policy_id)} · ${esc(f.policyholder || '')}</b></p>
-      <div class="stuck">${stuck}</div>
-      <p class="small">${esc(f.reason || '')}</p>
-      ${c.critical ? '' : `<button class="primary" style="margin-bottom:8px" onclick="window.open('/portal?policy=${encodeURIComponent(f.policy_id || '')}&nomodal=1&watch=${encodeURIComponent(c.call_id)}', 'gd-portal')">Show me in the policy system ↗</button><br>`}
-      ${evidenceOpen[sel]
-        ? `<blockquote><b>Rider ${esc(f.rider_code)}</b> (read by H in the portal)<br>${esc(f.rider_excerpt)}</blockquote>`
-        : `<button onclick="act('open_evidence')">Open rider ${esc(f.rider_code)} evidence</button>`}
+      ${c.critical
+        ? `<div class="stuck">A person decides this every time: ${esc(c.critical)}.</div><blockquote><b>Rider ${esc(f.rider_code)}</b><br>${esc(f.rider_excerpt)}</blockquote>`
+        : `<div class="steps4">${step(1, 'Show it')}${step(2, 'Choose')}${step(3, 'Say why')}${step(4, 'Save')}</div>
+           <button class="${at === 1 ? 'primary' : ''}" onclick="window.open('/portal?policy=${encodeURIComponent(f.policy_id || '')}&nomodal=1&watch=${encodeURIComponent(c.call_id)}', 'gd-portal')">Show me in the policy system ↗</button>`}
       <div style="margin-top:10px">
         ${Object.entries(S.actions).map(([id, label]) => `<label class="choice ${chosen === id ? 'on' : ''}"><input type="radio" name="ch" ${chosen === id ? 'checked' : ''} onchange="choose('${id}')"> ${esc(label)}</label>`).join('')}
       </div>
@@ -294,36 +296,50 @@ function render() {
       <button class="primary" ${chosen && !answering ? '' : 'disabled'} onclick="act('save')">Save draft</button>
       ${c.critical ? '' : notesHtml(c)}`;
     if ($('whyText')) $('whyText').value = whyDraft;   // keep what she is typing across redraws
-  } else { R.className = 'mute'; R.innerHTML = c.status === 'learning' ? '<span class="spin"></span>Your actions were sent to H. It is deriving a procedure.' : 'Nothing waiting for you.'; }
+  } else { R.className = 'mute'; R.innerHTML = c.status === 'learning' ? '<span class="spin"></span>Saved. Writing it to memory.' : 'Nothing for you to do.'; }
 
   const o = c.outcome, res = $('result');
   if (c.status === 'human_review') { res.className = ''; res.innerHTML = `<span class="badge b-bad">Routed to human review</span><p class="small">${esc(c.error || 'The policy lookup failed or was ambiguous, so GuardianDesk did not act.')}</p>`; }
-  else if (!o) { res.className = 'mute'; res.innerHTML = c.actions.length ? traceHtml(c) : '—'; }
+  else if (!o) { res.className = 'mute'; res.innerHTML = '—'; }
   else {
     res.className = '';
     const reused = o.handled_by === 'learned_procedure';
     res.innerHTML = `
       <div class="row" style="gap:22px;margin-bottom:8px">
-        <div><div class="big">${c.handoffs}</div><div class="small mute">coordinator handoffs</div></div>
+        <div><div class="big">${c.handoffs}</div><div class="small mute">handoffs</div></div>
         <div><div class="big">${esc(c.rule_used || c.rule_saved || '—')}</div><div class="small mute">${reused ? 'procedure reused' : 'procedure learned'}</div></div>
-        <div><div class="big">${c.meta ? Math.round(c.meta.seconds) + 's' : '—'}</div><div class="small mute">H session time</div></div>
+        <div><div class="big">${c.meta ? Math.round(c.meta.seconds) + 's' : '—'}</div><div class="small mute">seconds</div></div>
       </div>
-      ${c.actions.length ? traceHtml(c) : ''}
-      ${o.customer_response ? `<p class="small mute" style="margin:10px 0 0">Operator follow-up (draft)</p><div class="draft">${esc(o.customer_response)}</div>` : ''}
-      ${o.draft_request ? `<p class="small mute" style="margin:10px 0 0">Request to hospital billing · <span class="badge b-warn">NOT SENT: needs coordinator approval</span></p><div class="draft">${esc(o.draft_request)}</div>` : ''}`;
+      ${o.draft_request ? `<p style="margin:6px 0 0"><span class="badge b-warn">NOT SENT: needs coordinator approval</span></p><details><summary>Request to hospital billing</summary><div class="draft">${esc(o.draft_request)}</div></details>` : ''}
+      ${o.customer_response ? `<details><summary>Reply for the caller</summary><div class="draft">${esc(o.customer_response)}</div></details>` : ''}
+      ${c.actions.length ? `<details><summary>What the coordinator did (${c.actions.length} steps)</summary>${traceHtml(c)}</details>` : ''}`;
   }
   renderRules(c);
 }
-function traceHtml(c) { return `<p class="small mute" style="margin:0 0 4px">Observed coordinator actions</p><ol class="trace">${c.actions.map(a => `<li>${esc(a.label)} <span class="mute small">${a.t}</span></li>`).join('')}</ol>`; }
+function nowLine(c) {   // [colour, html]: the one thing to read on this screen
+  const line = (cls, big, sub, extra = '') => [cls === 'busy' ? '' : cls, `${cls === 'busy' ? '<span class="spin"></span>' : ''}<div><b>${big}</b><span class="sub">${sub}</span></div>${extra}`];
+  if (!c) return line('', 'Waiting for a call', 'Place one from the caller tab.');
+  const who = esc(c.facts?.policy_id || c.spoken_policy || ''), secs = c.meta?.seconds != null ? Math.round(c.meta.seconds) + 's' : '';
+  const watch = c.agent_view_url ? `<a href="${esc(c.agent_view_url)}" target="_blank">Watch H ↗</a>` : '';
+  if (c.status === 'running') return line('busy', 'H is checking the policy', `${who} · in the legacy system, no API`, watch);
+  if (c.status === 'awaiting_coordinator') return c.critical
+    ? line('red', 'Critical. You decide.', esc(c.critical))
+    : line('red', "I'm stuck. Show me.", 'I have never seen this case. I am taking notes.');
+  if (c.status === 'learning') return line('busy', 'Got it. Saving to memory', 'Your steps and your reason go to Cognee.');
+  if (c.status === 'human_review') return line('red', 'Passed to a person', esc(c.stop?.text || ''));
+  if (c.rule_used && !c.handoffs) return line('green', 'Answered from memory', `0 handoffs · ${secs} · ${esc(c.rule_used)} from Cognee`);
+  if (c.critical) return line('amber', 'Decided by a person', 'Critical cases are never automated.');
+  return line('amber', `Learned ${esc(c.rule_saved || '')}`, 'Next time, no coordinator.');
+}
+function traceHtml(c) { return `<ol class="trace">${c.actions.map(a => `<li>${esc(a.label)} <span class="mute small">${a.t}</span></li>`).join('')}</ol>`; }
 function renderRules(c) {
   const el = $('rules');
-  if (!S.rules.length) { el.className = 'mute'; el.innerHTML = 'None yet. GuardianDesk learns from what the coordinator does.'; return; }
+  if (!S.rules.length) { el.className = 'mute'; el.innerHTML = 'Nothing learned yet.'; return; }
   el.className = '';
   el.innerHTML = S.rules.map(r => `<div class="rule ${c && (c.rule_used === r.rule_id || c.rule_saved === r.rule_id) ? 'hot' : ''}">
     <b>${esc(r.rule_id)}</b> · ${esc(r.action_label)}
-    <div class="small">When: ${Object.entries(r.when).map(([k, v]) => `${esc(k.replace('_', ' '))} = <b>${esc(v)}</b>`).join(', ')}</div>
-    <div class="small mute">Learned from ${esc(r.source_case.call_id)} (${esc(r.source_case.policy_id)}), ${r.source_actions.length} observed actions${r.description ? ' · ' + esc(r.description) : ''}</div>
-    ${r.reason ? `<div class="small">Why, in the coordinator's words: “${esc(r.reason)}”</div>` : ''}</div>`).join('');
+    ${r.reason ? `<div class="small">Why: “${esc(r.reason)}”</div>` : ''}
+    <div class="small mute">When ${esc(r.when.coverage)}, estimate ${esc(r.when.estimate_state)} · learned from ${esc(r.source_case.call_id)} (${r.source_actions.length} steps)</div></div>`).join('');
 }
 let lastState = '';
 async function tick() {

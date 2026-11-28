@@ -621,8 +621,12 @@ WATCHER = r'''
   var bar = document.createElement('div');
   bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b3261e;color:#fff;font:600 13px/1.35 -apple-system,"Segoe UI",sans-serif;padding:8px 16px;display:flex;gap:10px;align-items:center';
   bar.innerHTML = '<span id="gdDot" style="flex:none;width:11px;height:11px;border-radius:50%;background:#fff"></span>' +
-    '<span>RECORDING · GuardianDesk is watching this session and noting each step (' + watch.replace(/[<>&"]/g, '') + ')</span>' +
-    '<span id="gdLast" style="margin-left:auto;font-weight:400"></span>';
+    '<span>RECORDING · GuardianDesk is noting each step</span>' +
+    '<span id="gdLast" style="margin-left:auto;font-weight:400"></span>' +
+    '<button id="gdBack" type="button" style="flex:none;font:600 13px inherit;padding:6px 12px;border-radius:7px;border:0;background:#fff;color:#b3261e;cursor:pointer">Done · back to GuardianDesk</button>';
+  var look = document.createElement('style');
+  look.textContent = '.rider{cursor:pointer}.rider:hover{outline:2px solid #b3261e}.rider.gd-open{outline:3px solid #b3261e;background:#fff3b0}';
+  document.head.appendChild(look);
   document.body.appendChild(frame); document.body.appendChild(bar);
   document.body.style.paddingBottom = '44px';
   setInterval(function () { var d = document.getElementById('gdDot'); d.style.opacity = d.style.opacity === '0.25' ? '1' : '0.25'; }, 500);
@@ -635,7 +639,20 @@ WATCHER = r'''
       body: JSON.stringify({ kind: 'portal', text: text }) }).catch(function () {});
   }
   function clean(s) { return String(s || '').replace(/\s+/g, ' ').replace(/\*/g, '').trim().slice(0, 70); }
+  document.getElementById('gdBack').addEventListener('click', function () {   // back to the coordinator tab
+    try { if (window.opener && !window.opener.closed) window.opener.focus(); } catch (err) {}
+    window.close();
+    setTimeout(function () { location.href = '/'; }, 300);   // this tab was not opened from GuardianDesk: go there instead
+  });
   document.addEventListener('click', function (e) {
+    var rider = e.target.closest ? e.target.closest('.rider') : null;
+    if (rider) {   // clicking a rider picks it out, and is noted like any other step
+      Array.prototype.forEach.call(document.querySelectorAll('.rider.gd-open'), function (r) { r.classList.remove('gd-open'); });
+      rider.classList.add('gd-open');
+      var head = rider.querySelector('h4');
+      note('opened ' + clean(head && head.firstChild ? head.firstChild.textContent : 'a rider'));
+      return;
+    }
     var el = e.target.closest ? e.target.closest('button, [role="tab"], a') : null;
     if (!el || bar.contains(el)) return;
     var text = clean(el.innerText || el.value || el.title);
