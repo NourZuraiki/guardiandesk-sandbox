@@ -15,6 +15,8 @@ The app, not the model, decides when a human is needed:
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import os
 import re
 import threading
@@ -24,7 +26,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 from . import memory, store, tickets
@@ -52,7 +54,15 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 memory.start()  # Cognee imports and warms up in the background
-app = FastAPI(title="GuardianDesk")
+
+
+@contextlib.asynccontextmanager
+async def _lifespan(_: FastAPI):
+    threading.Thread(target=_warm_voice, daemon=True).start()  # have the spoken lines ready before a case needs them
+    yield
+
+
+app = FastAPI(title="GuardianDesk", lifespan=_lifespan)
 _lock = threading.Lock()
 CASES: dict[str, dict] = {}
 _waiters: dict[str, threading.Event] = {}
@@ -63,12 +73,62 @@ FIXTURES = {
     "UK-00000": "Caller: I've been admitted to hospital. My policy number is UK-00000.",
 }
 SOURCE_LABEL = {"cognee": "Cognee", "json_fallback": "the local file (Cognee fallback)", "json": "the local file"}
+VOICE_ID = os.environ.get("ELEVENLABS_VOICE_ID", "Xb7hH8MSUJpSbSDYk0k2")  # "Alice": clear, British
+VOICE_DIR = ROOT / "data" / "voice"
+
+
+def _voice_lines() -> dict[str, str]:
+    return {"stuck": store.STUCK_PROMPT, **{f"why_{action}": q for action, q in store.WHY_PROMPTS.items()}}
+
+
+def _speech(name: str) -> Path | None:
+    """ElevenLabs audio for one of GuardianDesk's spoken lines. Generated once, then served from disk."""
+    text, key = _voice_lines().get(name), os.environ.get("ELEVENLABS_API_KEY")
+    if not text or not key:
+        return None
+    path = VOICE_DIR / f"{name}-{hashlib.sha1((VOICE_ID + text).encode()).hexdigest()[:10]}.mp3"
+    if not path.exists():
+        r = httpx.post(
+            f"https://api.elevenlabs.io/v1/text-to-speech/{VOICE_ID}",
+            params={"output_format": "mp3_44100_128"},
+            headers={"xi-api-key": key},
+            json={"text": text, "model_id": "eleven_flash_v2_5"},
+            timeout=30,
+        )
+        if r.status_code != 200 or not r.headers.get("content-type", "").startswith("audio"):
+            return None
+        VOICE_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(r.content)
+    return path
+
+
+def _warm_voice() -> None:
+    for name in _voice_lines():
+        try:
+            _speech(name)
+        except Exception:
+            pass  # no audio is not fatal: the question is always shown as text too
 
 
 def _policy_id(raw: str) -> str:
     """Speech-to-text writes "UK88412"; the portal and our records use "UK-88412"."""
     m = re.fullmatch(r"\s*([A-Za-z]{2})[\s-]?(\d{5})\s*", raw or "")
     return f"{m.group(1).upper()}-{m.group(2)}" if m else raw
+
+
+SPOKEN_POLICY = re.compile(r"(?<![A-Za-z])([A-Za-z])[\s.]*([A-Za-z])[\s.:-]*((?:\d[\s-]*){5})(?!\d)")
+
+
+def _spoken_policy(transcript: str) -> str | None:
+    """The policy number the caller gave, as UK-88412, or None if they gave none.
+
+    The app reads it, not the model: with no number in the transcript, H once opened a
+    demo policy listed on the portal's welcome page and answered for the wrong customer.
+    """
+    m = SPOKEN_POLICY.search(transcript or "")
+    if not m:
+        return None
+    return f"{m.group(1)}{m.group(2)}".upper() + "-" + re.sub(r"\D", "", m.group(3))
 
 
 def _event(case: dict, text: str, kind: str = "info") -> None:
@@ -137,6 +197,8 @@ def _run(call_id: str) -> None:
             f"(learned from {rule['source_case']['call_id']})",
             "recall",
         )
+        if rule.get("reason"):
+            _event(case, f'Why, in the coordinator\'s own words: "{rule["reason"]}"', "recall")
         return {
             "found": True,
             "rule_id": rule["rule_id"],
@@ -144,14 +206,18 @@ def _run(call_id: str) -> None:
             "action_label": rule["action_label"],
             "learned_from_call": rule["source_case"]["call_id"],
             "draft_request_needed": rule["action"] in store.NEEDS_DRAFT,
+            "reason_the_coordinator_gave": rule.get("reason", ""),
             "instruction": "Follow this procedure. Do not call hand_off_to_coordinator. Answer with handled_by='learned_procedure'.",
         }
 
     def hand_off(facts: dict) -> dict:
         if case["rule_used"]:  # the agent may not stop for a human when a learned procedure applies
             return {"error": f"Procedure {case['rule_used']} applies to this case. Follow it; do not hand off."}
+        opened = _policy_id(facts.get("policy_id", ""))
+        if opened != case["spoken_policy"]:  # never ask the coordinator about someone else's policy
+            return {"error": f"You opened policy {opened} but the caller's policy is {case['spoken_policy']}. Search for {case['spoken_policy']}."}
         if case["handoffs"] == 0:  # H may repeat a tool call; count and announce the handoff once
-            facts["policy_id"] = _policy_id(facts.get("policy_id", ""))
+            facts["policy_id"] = opened
             for k in store.FACT_KEYS:  # the facts memory was asked about stay authoritative
                 if k in case["facts"]:
                     facts.pop(k, None)
@@ -224,6 +290,7 @@ def _run(call_id: str) -> None:
         outcome, meta = run_call(
             call_id=call_id,
             transcript=case["transcript"],
+            policy_id=case["spoken_policy"],
             create_ticket=create_ticket,
             recall_procedure=recall,
             hand_off=hand_off,
@@ -242,6 +309,13 @@ def _run(call_id: str) -> None:
         case["outcome"] = out
         if not outcome.policy_found or outcome.handled_by == "human_review":
             _human_review(case, "lookup_failed", "The policy lookup failed or was ambiguous, so GuardianDesk did not act.")
+            return
+        if outcome.policy_id != case["spoken_policy"]:
+            _human_review(
+                case,
+                "policy_mismatch",
+                f"H read policy {outcome.policy_id}, but the caller said {case['spoken_policy']}. GuardianDesk did not act.",
+            )
             return
 
         # What happened is read from the tool calls, not from what H says happened.
@@ -315,20 +389,26 @@ def new_call(body: NewCall) -> dict:
             "rule_used": None,
             "rule_action": None,
             "rule_saved": None,
+            "spoken_policy": _spoken_policy(transcript),  # read from the transcript by the app
             "critical": None,  # why this case always needs a human, if it does
             "stop": None,      # why H stopped for a human: {"reason", "text"}
             "memory": None,    # how memory answered: {"source", "seconds", "distance", "text", "note"}
             "session_id": None,
             "agent_view_url": None,
         }
-    _event(CASES[call_id], f"Call transcript received ({CASES[call_id]['transcript_source']})")
+    case = CASES[call_id]
+    _event(case, f"Call transcript received ({case['transcript_source']})")
+    if case["spoken_policy"] is None:  # nothing to look up: do not let the agent pick a policy
+        _human_review(case, "no_policy_number", "The caller gave no policy number, so GuardianDesk did not look anything up.")
+        return {"call_id": call_id}
     threading.Thread(target=_run, args=(call_id,), daemon=True).start()
     return {"call_id": call_id}
 
 
 class Action(BaseModel):
-    kind: str  # open_evidence | choice | save
+    kind: str  # open_evidence | choice | reason | save
     action: str | None = None
+    text: str | None = None  # for "reason": what she said when asked why
 
 
 @app.post("/api/cases/{call_id}/actions")
@@ -340,17 +420,26 @@ def record_action(call_id: str, body: Action) -> dict:
     labels = {
         "open_evidence": f"Opened rider {case['facts'].get('rider_code', '')} evidence",
         "choice": f"Chose: {store.ACTIONS.get(body.action or '', body.action)}",
+        "reason": f'Said why: "{(body.text or "").strip()[:400]}"',
+        "portal": f"In the portal: {(body.text or '').strip()[:140]}",  # sent by the watcher on the portal page
         "save": "Clicked Save draft",
     }
     if body.kind not in labels or (body.kind == "choice" and body.action not in store.ACTIONS):
         raise HTTPException(400, "Unknown action")
+    if body.kind in ("reason", "portal") and len((body.text or "").strip()) < 3:
+        raise HTTPException(400, "Nothing was heard" if body.kind == "reason" else "Nothing to note")
+    if body.kind == "portal" and case["actions"] and case["actions"][-1]["label"] == labels["portal"]:
+        return {"ok": True}  # the same step twice in a row is one note
     if body.kind == "save" and not any(a["kind"] == "choice" for a in case["actions"]):
         raise HTTPException(400, "Choose an action before saving")
-    if body.kind == "choice":  # the last choice before saving is the one that counts
-        case["actions"] = [a for a in case["actions"] if a["kind"] != "choice"]
+    if body.kind in ("choice", "reason"):  # the last choice, and the last reason, before saving are the ones that count
+        case["actions"] = [a for a in case["actions"] if a["kind"] != body.kind]
     entry = {"kind": body.kind, "label": labels[body.kind], "t": time.strftime("%H:%M:%S")}
     if body.action:
         entry["action"] = body.action
+    if body.kind == "reason":
+        chosen = next((a["action"] for a in case["actions"] if a["kind"] == "choice"), None)
+        entry.update(text=body.text.strip()[:400], question=store.WHY_PROMPTS.get(chosen, "Why?"))
     case["actions"].append(entry)
     _event(case, f"Coordinator: {entry['label']}", "coordinator")
     if body.kind == "save":
@@ -387,6 +476,14 @@ def ask_memory(body: Question) -> dict:
     return memory.ask(body.question)
 
 
+@app.post("/api/memory/push")
+def push_memory() -> dict:
+    """Copy the local Cognee graph to Cognee Cloud now. Progress shows under memory.cloud in /api/state."""
+    if not memory.push_to_cloud():
+        raise HTTPException(503, "Cognee Cloud is not set up: add COGNEE_SERVICE_URL and COGNEE_API_KEY to .env")
+    return {"started": True}
+
+
 @app.get("/api/state")
 def state() -> dict:
     mem = memory.status()
@@ -394,6 +491,7 @@ def state() -> dict:
         "cases": list(CASES.values()),
         "rules": store.all_rules(),
         "actions": store.ACTIONS,
+        "prompts": {"stuck": store.STUCK_PROMPT, "why": store.WHY_PROMPTS},  # spoken at /api/voice/stuck and /api/voice/why_<action>
         "memory": mem,
         "integrations": {
             "zendesk": tickets.configured(),
@@ -415,6 +513,91 @@ def reset() -> dict:
     return {"ok": True, "memory_error": store.clear()}
 
 
+@app.get("/api/voice/{name}")
+def voice(name: str) -> FileResponse:
+    """One of GuardianDesk's spoken lines, in an ElevenLabs voice: "stuck", or "why_<action id>"."""
+    path = _speech(name)
+    if path is None:
+        raise HTTPException(404, "No audio for that line")
+    return FileResponse(path, media_type="audio/mpeg")
+
+
+@app.api_route("/api/staged-call", methods=["GET", "HEAD"])
+def staged_call() -> FileResponse:
+    """The staged recording, so the caller page can still place a call when no microphone is available."""
+    recording = ROOT / "fixtures" / "staged_call_uk88412.mp3"
+    if not recording.exists():
+        raise HTTPException(404, "No staged recording in this build")
+    return FileResponse(recording, media_type="audio/mpeg")
+
+
 @app.get("/")
 def index() -> FileResponse:
     return FileResponse(ROOT / "dashboard" / "index.html")
+
+
+WATCHER = r'''
+<script>
+/* GuardianDesk watcher. Added by the app when the portal is opened with ?watch=<call id>.
+   It notes what the coordinator does here (tabs opened, buttons pressed, fields set) and sends each
+   step to that case. It never reads the PIN, and it captures actions, not video. */
+(function () {
+  var qs = new URLSearchParams(location.search), watch = qs.get('watch');
+  if (!watch) return;
+  var frame = document.createElement('div');
+  frame.style.cssText = 'position:fixed;inset:0;border:6px solid #b3261e;pointer-events:none;z-index:99998';
+  var bar = document.createElement('div');
+  bar.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b3261e;color:#fff;font:600 13px/1.35 -apple-system,"Segoe UI",sans-serif;padding:8px 16px;display:flex;gap:10px;align-items:center';
+  bar.innerHTML = '<span id="gdDot" style="flex:none;width:11px;height:11px;border-radius:50%;background:#fff"></span>' +
+    '<span>RECORDING · GuardianDesk is watching this session and noting each step (' + watch.replace(/[<>&"]/g, '') + ')</span>' +
+    '<span id="gdLast" style="margin-left:auto;font-weight:400"></span>';
+  document.body.appendChild(frame); document.body.appendChild(bar);
+  document.body.style.paddingBottom = '44px';
+  setInterval(function () { var d = document.getElementById('gdDot'); d.style.opacity = d.style.opacity === '0.25' ? '1' : '0.25'; }, 500);
+  var last = '';
+  function note(text) {
+    if (text === last) return;
+    last = text;
+    document.getElementById('gdLast').textContent = 'Noted: ' + text;
+    fetch('/api/cases/' + encodeURIComponent(watch) + '/actions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind: 'portal', text: text }) }).catch(function () {});
+  }
+  function clean(s) { return String(s || '').replace(/\s+/g, ' ').replace(/\*/g, '').trim().slice(0, 70); }
+  document.addEventListener('click', function (e) {
+    var el = e.target.closest ? e.target.closest('button, [role="tab"], a') : null;
+    if (!el || bar.contains(el)) return;
+    var text = clean(el.innerText || el.value || el.title);
+    if (!text) return;
+    note((el.getAttribute('role') === 'tab' ? 'opened the "' : 'pressed "') + text + (el.getAttribute('role') === 'tab' ? '" tab' : '"'));
+  }, true);
+  document.addEventListener('change', function (e) {
+    var el = e.target;
+    if (!el.matches || !el.matches('input, select, textarea')) return;
+    var name = clean(el.labels && el.labels[0] ? el.labels[0].innerText : (el.id || el.name || 'a field'));
+    if (el.type === 'password' || /pin/i.test((el.id || '') + (el.name || ''))) { note('entered the coordinator PIN (value not recorded)'); return; }
+    note('set "' + name + '" to "' + clean(el.tagName === 'SELECT' ? el.options[el.selectedIndex].text : el.value) + '"');
+  }, true);
+  note('opened policy ' + clean(qs.get('policy') || 'search') + ' in the portal');
+})();
+</script>
+'''
+
+
+@app.get("/portal")
+def watched_portal() -> HTMLResponse:
+    """The legacy portal with GuardianDesk's watcher added, for the coordinator to work in while it takes notes.
+
+    Open it as /portal?policy=UK-88412&nomodal=1&watch=<call id>. The hosted portal H uses is unchanged.
+    """
+    page = (ROOT / "pas" / "index.html").read_text()
+    return HTMLResponse(page.replace("</body>", WATCHER + "</body>", 1))
+
+
+@app.get("/call")
+@app.get("/call.html")
+def caller_page() -> FileResponse:
+    """The caller's side of the demo: speak into the microphone, watch the call being handled."""
+    page = ROOT / "dashboard" / "call.html"
+    if not page.exists():
+        raise HTTPException(404, "The caller page is not in this build")
+    return FileResponse(page)

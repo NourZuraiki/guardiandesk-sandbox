@@ -40,6 +40,12 @@ REPLIES = {
     ),
 }
 NEEDS_DRAFT = {"request_written_estimate"}
+# What GuardianDesk says aloud (ElevenLabs) while it watches the coordinator work a case it does not know.
+STUCK_PROMPT = "I haven't handled a case like this before. Show me what you would do. I'm taking notes."
+WHY_PROMPTS = {
+    "request_written_estimate": "Why are you requesting a written estimate from the hospital?",
+    "refer_for_review": "Why are you referring this case to the Medical Officer?",
+}
 FACT_KEYS = ("case_type", "coverage", "estimate_state")
 
 
@@ -173,6 +179,8 @@ def save(
                 "rider_code": source_case.get("rider_code"),
             },
             "source_actions": observed_actions,
+            # Her own words, as transcribed, when GuardianDesk asked why. Never rewritten by the model.
+            "reason": next((a["text"] for a in reversed(observed_actions) if a.get("kind") == "reason" and a.get("text")), ""),
             "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "memory": {"status": "pending"},
         }

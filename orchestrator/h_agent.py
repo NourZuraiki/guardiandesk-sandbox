@@ -58,14 +58,16 @@ A caller has just phoned. Transcript of the call (call ID {call_id}):
 
 \"\"\"{transcript}\"\"\"
 
+The caller's policy number is {policy_id}. Work on that policy and no other.
+
 Do these steps in order. Use only what you read on screen; never guess.
 
 1. Call the tool create_ticket once with the call ID and a one-line summary.
 2. In the browser (Wrenfield Mutual policy system, already open): if a maintenance
-   popup is showing press OK. Type the policy number from the transcript into the
-   search box and press Search. If no policy is found, stop and answer with
-   policy_found=false and handled_by="human_review". Policy numbers are written
-   like UK-88412: use that form everywhere, even if the transcript drops the hyphen.
+   popup is showing press OK. Type {policy_id} into the search box and press
+   Search. If that policy is not found, stop and answer with policy_found=false
+   and handled_by="human_review". Never open a different policy, including any
+   demo record the page suggests. Write the policy number as {policy_id} everywhere.
 3. Read the Summary tab: policyholder, the "Open assistance case" box, and its
    "Cost estimate" line. "NOT RECEIVED" means estimate_state is "missing".
 4. Click the tab "Exclusions & Riders" and read the riders. If Rider 4B is marked
@@ -93,6 +95,7 @@ def run_call(
     *,
     call_id: str,
     transcript: str,
+    policy_id: str,
     create_ticket: Callable[[str, str], str],
     recall_procedure: Callable[[str, str, str], dict],
     hand_off: Callable[[dict], dict],
@@ -163,7 +166,7 @@ def run_call(
     started = time.time()
     session = client.start_session(
         agent=AGENT,
-        messages=PROMPT.format(call_id=call_id, transcript=transcript.strip()),
+        messages=PROMPT.format(call_id=call_id, transcript=transcript.strip(), policy_id=policy_id),
         answer_schema=CallOutcome,
         tools=[_create_ticket, _recall, _hand_off, _save],
         overrides={"agent.environments[kind=web].start_url": PORTAL_URL},

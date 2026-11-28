@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GuardianDesk · Call</title>
+<style>
+  :root { --bg:#f4f2ee; --card:#fff; --ink:#16181d; --mute:#667085; --line:#e2ded6; --brand:#3b1d8f;
+          --ok:#0b7a4b; --okbg:#e6f5ee; --warn:#9a5b00; --warnbg:#fdf1dc; --bad:#a3261d; --badbg:#fbe9e7; --rec:#b3261e; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 -apple-system, "Segoe UI", Inter, sans-serif; }
+  .top { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:12px 20px; background:var(--ink); color:#fff; }
+  .top b { font-size:16px; } .top span { color:#b9b4c9; font-size:12px; margin-left:8px; }
+  .top a { color:#d9d3f0; font-size:13px; white-space:nowrap; }
+  @media (max-width: 480px) { .top span { display:block; margin-left:0; } }
+  main { max-width:620px; margin:0 auto; padding:20px 16px 4px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:14px; }
+  .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:.8px; color:var(--mute); margin:0 0 12px; }
+  .phone { text-align:center; padding:26px 18px 18px; }
+  .phone h1 { font-size:21px; margin:0 0 4px; }
+  .sub { color:var(--mute); margin:0 auto 20px; max-width:440px; }
+  .talk { width:150px; height:150px; border-radius:50%; border:0; background:var(--brand); color:#fff; font:600 15px/1.2 inherit;
+          cursor:pointer; display:inline-flex; flex-direction:column; align-items:center; justify-content:center; gap:8px;
+          box-shadow:0 6px 18px #3b1d8f40; }
+  .talk:hover { filter:brightness(1.08); }
+  .talk:focus-visible { outline:3px solid #9d86e8; outline-offset:4px; }
+  .talk.rec { background:var(--rec); animation:pulse 1.4s ease-out infinite; }
+  .talk:disabled { background:#8d86a8; cursor:progress; box-shadow:none; filter:none; }
+  .talk svg { width:34px; height:34px; }
+  @keyframes pulse { 0% { box-shadow:0 0 0 0 #b3261e70; } 100% { box-shadow:0 0 0 24px #b3261e00; } }
+  .hint { min-height:22px; margin:14px 0 6px; color:var(--mute); }
+  .alt { margin:0; font-size:13px; color:var(--mute); }
+  .linkbtn { background:none; border:0; padding:0; font:inherit; color:var(--brand); text-decoration:underline; cursor:pointer; }
+  .linkbtn[disabled] { color:var(--mute); cursor:not-allowed; }
+  .error { margin:12px auto 0; max-width:460px; padding:8px 12px; border-radius:8px; background:var(--badbg); color:var(--bad); font-size:14px; }
+  .bubble { border-radius:14px; padding:10px 14px; margin:0 0 12px; max-width:92%; }
+  .bubble small { display:block; font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--mute); margin-bottom:2px; }
+  .caller { background:#f1eefb; border-bottom-left-radius:4px; }
+  .desk { background:var(--okbg); border-bottom-right-radius:4px; margin-left:auto; }
+  ol.steps { list-style:none; margin:0 0 12px; padding:0; }
+  ol.steps li { display:flex; gap:10px; align-items:flex-start; padding:4px 0; }
+  .dot { flex:none; width:16px; height:16px; margin-top:3px; border-radius:50%; border:2px solid var(--line); }
+  .done .dot { background:var(--ok); border-color:var(--ok); }
+  .active .dot { border-color:var(--brand); border-right-color:transparent; animation:spin .8s linear infinite; }
+  .pending { color:var(--mute); }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .verdict { border-radius:10px; padding:10px 14px; font-weight:600; margin-bottom:12px; }
+  .v-ok { background:var(--okbg); color:var(--ok); } .v-warn { background:var(--warnbg); color:var(--warn); } .v-bad { background:var(--badbg); color:var(--bad); }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--mute); font-weight:600; padding:0 8px 6px 0; }
+  td { padding:8px 8px 8px 0; border-top:1px solid var(--line); vertical-align:top; }
+  td.num, th.num { text-align:right; padding-left:14px; padding-right:0; white-space:nowrap; }
+  .tag { display:inline-block; font-size:11px; font-weight:600; padding:2px 8px; border-radius:99px; }
+  .t-ok { background:var(--okbg); color:var(--ok); } .t-warn { background:var(--warnbg); color:var(--warn); }
+  .t-bad { background:var(--badbg); color:var(--bad); } .t-info { background:#ece8f8; color:var(--brand); }
+  .scroll { overflow-x:auto; }
+  .nw { white-space:nowrap; }
+  footer { max-width:620px; margin:0 auto; padding:0 16px 24px; color:var(--mute); font-size:12px; }
+  a { color:var(--brand); }
+</style>
+</head>
+<body>
+<div class="top">
+  <div><b>Wrenfield Mutual</b><span>Assistance line · fictional demo</span></div>
+  <a href="/">Coordinator view</a>
+</div>
+<main>
+  <section class="card phone">
+    <h1>Call the assistance desk</h1>
+    <p class="sub">Say what has happened and give your policy number. For example: "I've been admitted to hospital. Can you check my cover? My policy number is UK-88412."</p>
+    <button id="talk" class="talk" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg>
+      <span id="talkLabel">Start call</span>
+    </button>
+    <p class="hint" id="hint" aria-live="polite">Press to speak. Press again when you have finished.</p>
+    <p class="alt">No microphone?
+      <button id="staged" class="linkbtn" type="button">Play the staged call</button> or
+      <label class="linkbtn" id="uploadLabel">upload a recording<input id="file" type="file" accept="audio/*" hidden></label>.
+    </p>
+    <p class="error" id="error" role="alert" hidden></p>
+  </section>
+
+  <section class="card" id="live" hidden>
+    <h2>This call <span id="callTag"></span></h2>
+    <div class="bubble caller"><small>Call transcript</small><span id="said"></span></div>
+    <ol class="steps" id="steps"></ol>
+    <div id="verdict"></div>
+    <div class="bubble desk" id="reply" hidden><small>Operator's reply</small><span id="replyText"></span></div>
+  </section>
+
+  <section class="card" id="historyCard" hidden>
+    <h2>Calls so far</h2>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>Call</th><th>What happened</th><th class="num">Handoffs</th><th class="num">Time</th></tr></thead>
+        <tbody id="history"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<footer>All people, policies and hospitals are fictional. A learned procedure only prepares a draft: nothing is sent or paid without a human.</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const MEMORY_NAME = { cognee: 'Cognee', json_fallback: 'The local file (Cognee fallback)', json: 'The local file' };
+
+let mode = 'idle';            // idle | recording | transcribing | in_call
+let recorder = null, stream = null, chunks = [], startedAt = 0, clock = null;
+let callId = null, callLabel = '', callTranscript = '', lastState = '', pending = null;
+const HAS_POLICY_NUMBER = /[A-Za-z][\s.]*[A-Za-z][\s.:-]*\d(?:[\s-]*\d){4}/;   // UK-88412, UK88412, U K 8 8 4 1 2
+
+// Where the call audio comes from. Kept as a hook so the recording path can be tested without a microphone.
+window.getCallStream = () => navigator.mediaDevices.getUserMedia({ audio: true });
+
+function setMode(next) {
+  mode = next;
+  const busy = next !== 'idle';
+  $('talk').classList.toggle('rec', next === 'recording');
+  $('talk').disabled = next === 'transcribing' || next === 'in_call';
+  $('staged').disabled = busy; $('file').disabled = busy;
+  $('uploadLabel').toggleAttribute('disabled', busy);
+  $('talkLabel').textContent = { idle: callId ? 'Call again' : 'Start call', recording: 'End call · 0:00', transcribing: 'Transcribing…', in_call: 'On the line…' }[next];
+  $('hint').textContent = {
+    idle: 'Press to speak. Press again when you have finished.',
+    recording: 'Listening. Press again when you have finished.',
+    transcribing: 'ElevenLabs is transcribing the call.',
+    in_call: 'GuardianDesk is working on it. This takes about a minute.',
+  }[next];
+}
+
+function fail(message, offerSend = false) {
+  clearInterval(clock);
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  $('error').textContent = message + ' ';
+  if (offerSend) {  // the transcript may still be usable, e.g. the number was spoken as words
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'linkbtn'; b.textContent = 'Send it anyway';
+    b.onclick = () => startCall(pending.transcript, pending.label);
+    $('error').appendChild(b);
+  }
+  $('error').hidden = false;
+  setMode('idle');
+}
+
+function micProblem(e) {
+  if (!window.isSecureContext) return 'The microphone only works on https or on localhost. Use the staged call or upload a recording.';
+  if (e && e.name === 'NotAllowedError') return 'Microphone access was blocked. Allow it for this site in the browser, or use the staged call.';
+  if (e && e.name === 'NotFoundError') return 'No microphone was found. Use the staged call or upload a recording.';
+  return 'The microphone could not be started' + (e && e.message ? ` (${e.message})` : '') + '. Use the staged call or upload a recording.';
+}
+
+async function startRecording() {
+  $('error').hidden = true;
+  if (!window.MediaRecorder || !navigator.mediaDevices) return fail(micProblem());
+  try { stream = await window.getCallStream(); } catch (e) { return fail(micProblem(e)); }
+  chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+  recorder.onstop = recorded;
+  recorder.start();
+  startedAt = Date.now();
+  setMode('recording');
+  clock = setInterval(() => {
+    const s = Math.floor((Date.now() - startedAt) / 1000);
+    $('talkLabel').textContent = `End call · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }, 250);
+}
+
+function stopRecording() {
+  clearInterval(clock);
+  if (recorder && recorder.state !== 'inactive') recorder.stop();   // fires recorded()
+  if (stream) stream.getTracks().forEach(t => t.stop());
+}
+
+function recorded() {
+  const seconds = (Date.now() - startedAt) / 1000;
+  const type = (recorder.mimeType || 'audio/webm').split(';')[0];
+  const blob = new Blob(chunks, { type });
+  if (seconds < 1.5 || blob.size < 2000) return fail('That was too short to hear. Press Start call, speak, then press End call.');
+  const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+  sendAudio(blob, `call.${ext}`, 'live call');
+}
+
+async function sendAudio(blob, filename, label, sendAnyway = false) {
+  $('error').hidden = true;
+  setMode('transcribing');
+  try {
+    const form = new FormData();
+    form.append('file', blob, filename);
+    let r = await fetch('/api/transcribe', { method: 'POST', body: form });
+    let j = await r.json().catch(() => ({}));
+    if (!r.ok) return fail(j.detail || `Transcription failed (${r.status}).`);
+    const transcript = (j.transcript || '').trim();
+    if (transcript.replace(/[^A-Za-z0-9]/g, '').length < 8) return fail('No words came through on that call. Try again, a little closer to the microphone.');
+    if (!HAS_POLICY_NUMBER.test(transcript) && !sendAnyway) {
+      pending = { transcript, label };
+      return fail(`We heard "${transcript}" but no policy number. Call again and say it, for example UK-88412.`, true);
+    }
+    await startCall(transcript, label);
+  } catch (e) {
+    fail('Could not reach GuardianDesk. Is the app running?');
+  }
+}
+
+async function startCall(transcript, label) {
+  $('error').hidden = true;
+  setMode('transcribing');
+  try {
+    const r = await fetch('/api/calls', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transcript }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return fail(j.detail || `The call could not be started (${r.status}).`);
+    callId = j.call_id; callLabel = label; callTranscript = transcript;
+    $('said').textContent = transcript;
+    $('callTag').innerHTML = `<span class="tag t-info">${esc(callId)}</span> <span class="tag t-info">${esc(label)}</span>`;
+    $('steps').innerHTML = ''; $('verdict').innerHTML = ''; $('reply').hidden = true;
+    $('live').hidden = false;
+    setMode('in_call');
+    lastState = '';
+    poll();
+  } catch (e) {
+    fail('Could not reach GuardianDesk. Is the app running?');
+  }
+}
+
+async function playStaged() {
+  $('error').hidden = true;
+  setMode('transcribing');
+  try {
+    const r = await fetch('/api/staged-call');
+    if (!r.ok) return fail('There is no staged recording in this build. Use the microphone or upload a recording.');
+    sendAudio(await r.blob(), 'staged_call.mp3', 'staged recording');
+  } catch (e) { fail('Could not reach GuardianDesk. Is the app running?'); }
+}
+
+function stepsFor(c, rules) {
+  const f = c.facts || {}, steps = [], running = c.status === 'running';
+  steps.push({ state: 'done', text: `Heard and transcribed (${c.transcript_source})` });
+  steps.push(c.ticket
+    ? { state: 'done', text: `Ticket ${c.ticket.id} opened` + (c.ticket.simulated ? ' (simulated)' : '') }
+    : { state: running ? 'active' : 'pending', text: 'Opening a ticket' });
+  const read = Boolean(f.coverage);
+  steps.push(read
+    ? { state: 'done', text: `Policy ${f.policy_id || ''} checked in the legacy system: ${f.coverage}, estimate ${f.estimate_state}` }
+    : { state: running && c.ticket ? 'active' : 'pending', text: 'H is reading the policy in the legacy system' });
+  if (c.critical) {
+    steps.push({ state: 'done', text: `Critical case (${c.critical}). A person decides these every time` });
+  } else if (c.memory) {
+    const who = MEMORY_NAME[c.memory.source] || 'Memory';
+    if (c.rule_used) {
+      const rule = rules.find(r => r.rule_id === c.rule_used);
+      const from = rule ? `, learned from ${rule.source_case.call_id}` : '';
+      steps.push({ state: 'done', text: `${who} recalled procedure ${c.rule_used}${from} (${c.memory.seconds}s)` });
+      if (rule && rule.reason) steps.push({ state: 'done', text: `Why, as the coordinator explained it: "${rule.reason}"` });
+    } else {
+      steps.push({ state: 'done', text: `${who} has no learned procedure for this situation yet` });
+    }
+  } else {
+    steps.push({ state: running && read ? 'active' : 'pending', text: 'Asking memory for a learned procedure' });
+  }
+  const said = (c.actions || []).find(a => a.kind === 'reason');
+  if (c.status === 'awaiting_coordinator') steps.push({ state: 'active', text: 'Waiting for a coordinator to decide. GuardianDesk is noting what she does' });
+  else if (c.status === 'learning') steps.push({ state: 'active', text: 'Coordinator decided. GuardianDesk is learning the procedure' });
+  else if (c.handoffs && c.status === 'done') steps.push({ state: 'done', text: c.rule_saved ? `Coordinator decided. Learned as procedure ${c.rule_saved}` : 'Coordinator decided' });
+  if (said && c.status !== 'awaiting_coordinator') steps.push({ state: 'done', text: `She explained why: "${said.text}"` });
+  else if (c.rule_used) steps.push({ state: c.status === 'done' ? 'done' : 'active', text: c.status === 'done' ? 'Reply and draft prepared with no coordinator' : 'Preparing the reply and draft' });
+  return steps;
+}
+
+function verdictFor(c) {
+  if (c.status === 'awaiting_coordinator') return ['v-warn', c.critical ? 'A coordinator is deciding, as they do for every case like this.' : "GuardianDesk hasn't seen this before, so a coordinator is deciding."];
+  if (c.status === 'human_review') return ['v-bad', 'Passed to a person. ' + ((c.stop && c.stop.text) || '')];
+  if (c.status !== 'done') return null;
+  if (c.rule_used && !c.handoffs) return ['v-ok', 'Answered from memory. No coordinator was needed.'];
+  if (c.critical) return ['v-warn', 'A coordinator decided, as they do for every case like this.'];
+  return ['v-warn', 'A coordinator decided this one. Next time GuardianDesk will know.'];
+}
+
+function summary(c) {
+  if (c.status === 'running' || c.status === 'learning') return ['t-info', 'In progress'];
+  if (c.status === 'awaiting_coordinator') return ['t-warn', 'Waiting for a coordinator'];
+  if (c.status === 'human_review') return ['t-bad', 'Passed to a person'];
+  if (c.rule_used && !c.handoffs) return ['t-ok', `Answered from memory (${c.rule_used})`];
+  if (c.critical) return ['t-warn', 'Coordinator decided (critical case)'];
+  return ['t-warn', 'Stopped for a coordinator' + (c.rule_saved ? `, learned ${c.rule_saved}` : '')];
+}
+
+function render(S) {
+  const cases = S.cases || [], rules = S.rules || [];
+  $('historyCard').hidden = cases.length === 0;
+  $('history').innerHTML = cases.map(c => {
+    const [cls, text] = summary(c), finished = c.status === 'done' || c.status === 'human_review';
+    return `<tr><td><span class="nw">${esc(c.call_id)}</span>${c.call_id === callId && c.transcript === callTranscript ? ' <span class="tag t-info">this call</span>' : ''}</td>
+      <td><span class="tag ${cls}">${esc(text)}</span></td>
+      <td class="num">${finished || c.handoffs ? c.handoffs : '—'}</td>
+      <td class="num">${c.meta && c.meta.seconds ? Math.round(c.meta.seconds) + 's' : '—'}</td></tr>`;
+  }).join('');
+
+  const c = cases.find(x => x.call_id === callId && x.transcript === callTranscript);
+  if (!c) {  // the demo was reset from the coordinator view: this page's call is gone
+    if (callId) { callId = null; $('live').hidden = true; setMode('idle'); }
+    return;
+  }
+  $('steps').innerHTML = stepsFor(c, rules).map(s => `<li class="${s.state}"><span class="dot"></span><span>${esc(s.text)}</span></li>`).join('');
+  const v = verdictFor(c);
+  $('verdict').innerHTML = v ? `<div class="verdict ${v[0]}">${esc(v[1])}</div>` : '';
+  const reply = c.outcome && c.status === 'done' ? c.outcome.customer_response : '';
+  $('replyText').textContent = reply || ''; $('reply').hidden = !reply;
+  if (mode === 'in_call' && (c.status === 'done' || c.status === 'human_review')) setMode('idle');
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/api/state');
+    if (!r.ok) return;
+    const text = await r.text();
+    if (text === lastState) return;   // redraw only on change
+    lastState = text;
+    render(JSON.parse(text));
+  } catch (e) { /* the app is restarting: try again on the next tick */ }
+}
+
+$('talk').addEventListener('click', () => { if (mode === 'idle') startRecording(); else if (mode === 'recording') stopRecording(); });
+$('staged').addEventListener('click', playStaged);
+$('file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) sendAudio(f, f.name, 'uploaded recording'); });
+setMode('idle');
+poll();
+setInterval(poll, 1500);
+</script>
+</body>
+</html>

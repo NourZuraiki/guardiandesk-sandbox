@@ -6,7 +6,7 @@
 <title>GuardianDesk</title>
 <style>
   :root { --bg:#f4f2ee; --card:#fff; --ink:#16181d; --mute:#667085; --line:#e2ded6; --brand:#3b1d8f;
-          --ok:#0b7a4b; --okbg:#e6f5ee; --warn:#9a5b00; --warnbg:#fdf1dc; --bad:#a3261d; --badbg:#fbe9e7; }
+          --ok:#0b7a4b; --okbg:#e6f5ee; --warn:#9a5b00; --warnbg:#fdf1dc; --bad:#a3261d; --badbg:#fbe9e7; --rec:#b3261e; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 -apple-system, "Segoe UI", Inter, sans-serif; }
   header { display:flex; align-items:center; gap:16px; padding:12px 20px; background:var(--ink); color:#fff; flex-wrap:wrap; }
@@ -47,6 +47,25 @@
   .spin { display:inline-block; width:10px; height:10px; border:2px solid var(--brand); border-right-color:transparent; border-radius:50%; animation:s 0.8s linear infinite; vertical-align:-1px; margin-right:6px; }
   @keyframes s { to { transform:rotate(360deg); } }
   footer { padding:0 20px 20px; color:var(--mute); font-size:12px; }
+  /* Teaching mode: GuardianDesk does not know this case, so it notes what the coordinator does and asks why. */
+  body.recording::after { content:""; position:fixed; inset:0; border:6px solid var(--rec); pointer-events:none; z-index:40; animation:recframe 1.6s ease-in-out infinite; }
+  @keyframes recframe { 50% { border-color:#f2857c; } }
+  .recbar { position:sticky; top:0; z-index:41; display:flex; align-items:center; gap:10px; padding:9px 20px; background:var(--rec); color:#fff; font-weight:600; }
+  .recbar[hidden] { display:none; }
+  .recdot { flex:none; width:11px; height:11px; border-radius:50%; background:#fff; animation:blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity:.25; } }
+  #reviewCard { scroll-margin-top:64px; }
+  #reviewCard.teaching { border-color:var(--rec); box-shadow:0 0 0 3px #b3261e22; }
+  .stuck { background:var(--badbg); border-left:3px solid var(--rec); padding:8px 12px; border-radius:6px; margin:8px 0; font-weight:600; }
+  .notes { background:#fff8f7; border:1px dashed #e7b4ae; border-radius:8px; padding:8px 12px; margin:12px 0 0; }
+  .notes h3 { font-size:11px; text-transform:uppercase; letter-spacing:.7px; color:var(--rec); margin:0 0 4px; display:flex; align-items:center; gap:6px; }
+  .notes .recdot { background:var(--rec); width:8px; height:8px; }
+  .notes ol { margin:0; padding-left:20px; }
+  .why { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin:10px 0; background:#faf9f6; }
+  .why .q { font-weight:600; margin-bottom:8px; }
+  .why input { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:7px; width:100%; margin-top:8px; }
+  button.listen { background:var(--rec); color:#fff; border-color:var(--rec); }
+  .said { font-style:italic; margin-bottom:6px; }
 </style>
 </head>
 <body>
@@ -56,7 +75,9 @@
   <span class="pill on">H Agents API</span>
   <span class="pill" id="pZ">Zendesk</span>
   <span class="pill" id="pE">ElevenLabs</span>
+  <span class="pill" id="pC">Cognee</span>
 </header>
+<div class="recbar" id="recbar" hidden><span class="recdot"></span><span id="recText"></span></div>
 <main>
   <section>
     <div class="card">
@@ -85,6 +106,11 @@
 
 <script>
 let S = { cases: [], rules: [], actions: {} }, sel = null, evidenceOpen = {};
+let known = 0, announced = new Set();                 // calls already seen; cases already announced aloud
+let why = { state: 'idle', error: '' }, whyDraft = '';  // the "why?" exchange: idle | asking | listening | transcribing
+let ansRecorder = null, ansStream = null, ansChunks = [], ansStarted = 0;
+// Where the coordinator's spoken answer comes from. Kept as a hook so the flow can be tested without a microphone.
+window.getAnswerStream = () => navigator.mediaDevices.getUserMedia({ audio: true });
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const api = (path, body) => fetch(path, { method: body === undefined ? 'GET' : 'POST',
@@ -103,7 +129,85 @@ async function fromAudio(input) {
   if (!r.ok) return alert(j.detail);
   newCall(null, j.transcript);
 }
-async function resetAll() { try { await api('/api/reset', {}); sel = null; evidenceOpen = {}; tick(); } catch (e) { alert(e.message); } }
+async function resetAll() {
+  try { await api('/api/reset', {}); sel = null; evidenceOpen = {}; known = 0; announced = new Set(); why = { state: 'idle', error: '' }; tick(); }
+  catch (e) { alert(e.message); }
+}
+
+// Play one of GuardianDesk's spoken lines (ElevenLabs), then carry on. If audio is unavailable, carry on anyway.
+function say(name, then) {
+  let done = false;
+  const next = () => { if (!done) { done = true; if (then) then(); } };
+  try {
+    const audio = new Audio('/api/voice/' + name);
+    audio.onended = next; audio.onerror = next;
+    audio.play().catch(next);
+    setTimeout(next, 9000);
+  } catch (e) { next(); }
+}
+
+// She picks what to do; GuardianDesk asks why, aloud, and listens for the answer.
+async function choose(id) {
+  const c = S.cases.find(x => x.call_id === sel);
+  await act('choice', id);
+  if (c && c.critical) return;   // nothing is learned from a critical case, so there is nothing to explain
+  why = { state: 'asking', error: '' }; render();
+  say('why_' + id, () => { if (why.state === 'asking') startAnswer(); });
+}
+async function startAnswer() {
+  why = { state: 'idle', error: '' };
+  if (!window.MediaRecorder || !navigator.mediaDevices) { why.error = 'No microphone here. Type the reason instead.'; return render(); }
+  try { ansStream = await window.getAnswerStream(); }
+  catch (e) { why.error = 'The microphone is not available. Type the reason instead.'; return render(); }
+  ansChunks = [];
+  ansRecorder = new MediaRecorder(ansStream);
+  ansRecorder.ondataavailable = e => { if (e.data && e.data.size) ansChunks.push(e.data); };
+  ansRecorder.onstop = answered;
+  ansRecorder.start(); ansStarted = Date.now();
+  why = { state: 'listening', error: '' }; render();
+}
+function stopAnswer() {
+  if (ansRecorder && ansRecorder.state !== 'inactive') ansRecorder.stop();   // fires answered()
+  if (ansStream) ansStream.getTracks().forEach(t => t.stop());
+}
+async function answered() {
+  const type = (ansRecorder.mimeType || 'audio/webm').split(';')[0];
+  const blob = new Blob(ansChunks, { type });
+  if (Date.now() - ansStarted < 1200 || blob.size < 2000) { why = { state: 'idle', error: 'That was too short. Answer again and say why.' }; return render(); }
+  why = { state: 'transcribing', error: '' }; render();
+  try {
+    const fd = new FormData(); fd.append('file', blob, 'reason.' + (type.includes('mp4') ? 'm4a' : 'webm'));
+    const r = await fetch('/api/transcribe', { method: 'POST', body: fd });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.detail || 'Transcription failed');
+    await giveReason(j.transcript || '');
+  } catch (e) { why = { state: 'idle', error: e.message + '. Type the reason instead.' }; render(); }
+}
+async function giveReason(text) {
+  text = (text || '').trim();
+  if (text.length < 3) { why = { state: 'idle', error: 'No words came through. Answer again, or type the reason.' }; return render(); }
+  try { await api(`/api/cases/${sel}/actions`, { kind: 'reason', text }); whyDraft = ''; why = { state: 'idle', error: '' }; tick(); }
+  catch (e) { why = { state: 'idle', error: e.message }; render(); }
+}
+function whyHtml(chosen, reason) {
+  const q = (S.prompts && S.prompts.why && S.prompts.why[chosen]) || 'Why?';
+  let body;
+  if (why.state === 'asking') body = '<span class="mute">Asking aloud…</span>';
+  else if (why.state === 'listening') body = '<button class="listen" onclick="stopAnswer()">● Listening… press when you have answered</button>';
+  else if (why.state === 'transcribing') body = '<span class="spin"></span>Transcribing your answer (ElevenLabs)';
+  else if (reason) body = `<div class="said">“${esc(reason.text)}”</div><button onclick="startAnswer()">Answer again</button>`;
+  else body = '<button onclick="startAnswer()">Answer by voice</button>';
+  const typed = why.state === 'idle'
+    ? `<input id="whyText" placeholder="or type the reason and press Enter" oninput="whyDraft=this.value" onkeydown="if(event.key==='Enter')giveReason(this.value)">` : '';
+  const err = why.error ? `<p class="small" style="color:var(--bad);margin:6px 0 0">${esc(why.error)}</p>` : '';
+  return `<div class="why"><div class="q">GuardianDesk asks: “${esc(q)}”</div>${body}${typed}${err}</div>`;
+}
+function notesHtml(c) {
+  const list = c.actions.length
+    ? `<ol>${c.actions.map(a => `<li>${esc(a.label)} <span class="mute small">${a.t}</span></li>`).join('')}</ol>`
+    : '<span class="mute small">Nothing noted yet. Each step you take appears here.</span>';
+  return `<div class="notes"><h3><span class="recdot"></span>GuardianDesk's notes · saved to memory with the procedure</h3>${list}</div>`;
+}
 async function act(kind, action) {
   if (kind === 'open_evidence') evidenceOpen[sel] = true;
   try { await api(`/api/cases/${sel}/actions`, { kind, action }); tick(); } catch (e) { alert(e.message); }
@@ -117,7 +221,17 @@ function render() {
   $('pZ').className = 'pill' + (S.integrations?.zendesk ? ' on' : ''); $('pZ').textContent = 'Zendesk' + (S.integrations?.zendesk ? '' : ' (simulated)');
   $('pE').className = 'pill' + (S.integrations?.elevenlabs ? ' on' : ''); $('pE').textContent = 'ElevenLabs' + (S.integrations?.elevenlabs ? '' : ' (transcript fixture)');
   $('audioWrap').style.display = S.integrations?.elevenlabs ? '' : 'none';
-  if (!sel && S.cases.length) sel = S.cases[S.cases.length - 1].call_id;
+  $('pC').className = 'pill' + (S.integrations?.cognee ? ' on' : ''); $('pC').textContent = 'Cognee' + (S.integrations?.cognee ? '' : ' (off: local file)');
+  if (S.cases.length > known) sel = S.cases[S.cases.length - 1].call_id;   // follow the newest call, wherever it was placed
+  known = S.cases.length;
+  const teaching = S.cases.find(x => x.status === 'awaiting_coordinator' && !x.critical);
+  if (teaching && !announced.has(teaching.call_id)) {   // H is stuck: show the case, say so aloud, start taking notes
+    announced.add(teaching.call_id); sel = teaching.call_id; why = { state: 'idle', error: '' };
+    say('stuck');
+  }
+  document.body.classList.toggle('recording', Boolean(teaching));
+  $('recbar').hidden = !teaching;
+  if (teaching) $('recText').textContent = `RECORDING · GuardianDesk has not seen this kind of case before (${teaching.call_id}). It is noting each step you take, and why.`;
   const c = S.cases.find(x => x.call_id === sel);
   $('calls').innerHTML = S.cases.map(x => `<button class="${x.call_id === sel ? 'sel' : ''}" onclick="sel='${x.call_id}';render()">${x.call_id} <span class="badge ${STATUS[x.status][0]}">${STATUS[x.status][1]}</span></button>`).join('');
   if (!c) { $('call').innerHTML = '<p class="mute">Start a call to begin.</p>'; $('events').innerHTML = '<span class="mute">No call yet.</span>'; $('review').innerHTML = 'Nothing waiting for you.'; $('review').className = 'mute'; $('result').innerHTML = '—'; renderRules(null); return; }
@@ -137,19 +251,30 @@ function render() {
 
   // Coordinator card: every control here is a named, captured action.
   const R = $('review');
+  $('reviewCard').classList.toggle('teaching', c.status === 'awaiting_coordinator' && !c.critical);
   if (c.status === 'awaiting_coordinator') {
     R.className = '';
     const chosen = (c.actions.find(a => a.kind === 'choice') || {}).action;
+    const reason = c.actions.find(a => a.kind === 'reason');
+    const answering = why.state === 'listening' || why.state === 'transcribing';
+    const stuck = c.critical
+      ? `A person decides cases like this every time: ${esc(c.critical)}. Nothing is learned from this one.`
+      : "I'm stuck: I have no procedure for this situation yet. Show me what you would do, and I'll take notes.";
     R.innerHTML = `
-      <p><b>${esc(f.policy_id)} · ${esc(f.policyholder || '')}</b><br><span class="mute">H has no saved procedure for this case and needs your decision.</span></p>
+      <p style="margin:0"><b>${esc(f.policy_id)} · ${esc(f.policyholder || '')}</b></p>
+      <div class="stuck">${stuck}</div>
       <p class="small">${esc(f.reason || '')}</p>
+      ${c.critical ? '' : `<button class="primary" style="margin-bottom:8px" onclick="window.open('/portal?policy=${encodeURIComponent(f.policy_id || '')}&nomodal=1&watch=${encodeURIComponent(c.call_id)}', 'gd-portal')">Show me in the policy system ↗</button><br>`}
       ${evidenceOpen[sel]
         ? `<blockquote><b>Rider ${esc(f.rider_code)}</b> (read by H in the portal)<br>${esc(f.rider_excerpt)}</blockquote>`
         : `<button onclick="act('open_evidence')">Open rider ${esc(f.rider_code)} evidence</button>`}
       <div style="margin-top:10px">
-        ${Object.entries(S.actions).map(([id, label]) => `<label class="choice ${chosen === id ? 'on' : ''}"><input type="radio" name="ch" ${chosen === id ? 'checked' : ''} onchange="act('choice','${id}')"> ${esc(label)}</label>`).join('')}
+        ${Object.entries(S.actions).map(([id, label]) => `<label class="choice ${chosen === id ? 'on' : ''}"><input type="radio" name="ch" ${chosen === id ? 'checked' : ''} onchange="choose('${id}')"> ${esc(label)}</label>`).join('')}
       </div>
-      <button class="primary" ${chosen ? '' : 'disabled'} onclick="act('save')">Save draft</button>`;
+      ${chosen && !c.critical ? whyHtml(chosen, reason) : ''}
+      <button class="primary" ${chosen && !answering ? '' : 'disabled'} onclick="act('save')">Save draft</button>
+      ${c.critical ? '' : notesHtml(c)}`;
+    if ($('whyText')) $('whyText').value = whyDraft;   // keep what she is typing across redraws
   } else { R.className = 'mute'; R.innerHTML = c.status === 'learning' ? '<span class="spin"></span>Your actions were sent to H. It is deriving a procedure.' : 'Nothing waiting for you.'; }
 
   const o = c.outcome, res = $('result');
@@ -178,7 +303,8 @@ function renderRules(c) {
   el.innerHTML = S.rules.map(r => `<div class="rule ${c && (c.rule_used === r.rule_id || c.rule_saved === r.rule_id) ? 'hot' : ''}">
     <b>${esc(r.rule_id)}</b> · ${esc(r.action_label)}
     <div class="small">When: ${Object.entries(r.when).map(([k, v]) => `${esc(k.replace('_', ' '))} = <b>${esc(v)}</b>`).join(', ')}</div>
-    <div class="small mute">Learned from ${esc(r.source_case.call_id)} (${esc(r.source_case.policy_id)}), ${r.source_actions.length} observed actions${r.description ? ' · ' + esc(r.description) : ''}</div></div>`).join('');
+    <div class="small mute">Learned from ${esc(r.source_case.call_id)} (${esc(r.source_case.policy_id)}), ${r.source_actions.length} observed actions${r.description ? ' · ' + esc(r.description) : ''}</div>
+    ${r.reason ? `<div class="small">Why, in the coordinator's words: “${esc(r.reason)}”</div>` : ''}</div>`).join('');
 }
 let lastState = '';
 async function tick() {

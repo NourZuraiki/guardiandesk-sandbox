@@ -4,8 +4,13 @@
     {
       "name": "guardiandesk",
       "runtimeExecutable": ".venv/bin/uvicorn",
-      "runtimeArgs": ["orchestrator.app:app", "--port", "8000"],
-      "port": 8000
+      "runtimeArgs": [
+        "orchestrator.app:app",
+        "--port",
+        "8000"
+      ],
+      "port": 8000,
+      "autoPort": false
     }
   ]
 }

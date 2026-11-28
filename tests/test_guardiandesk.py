@@ -151,10 +151,91 @@ class WhenTheAgentStops(Base):
         self.assertEqual(c["status"], "human_review")
         self.assertIn("error", self.log["handoff"])
 
+    def test_no_policy_number_never_reaches_the_agent(self):
+        started = []
+        with mock.patch.object(app, "run_call", lambda **kw: started.append(kw)):
+            call_id = app.new_call(app.NewCall(transcript="Wrenfield Mutual Assistance, how can I help? Hi,"))["call_id"]
+            time.sleep(0.1)
+        case = app.CASES[call_id]
+        self.assertEqual((case["status"], case["stop"]["reason"], started), ("human_review", "no_policy_number", []))
+
+    def test_the_agent_is_told_the_callers_policy_and_held_to_it(self):
+        seen = {}
+
+        def other_policy(kw):
+            seen["policy_id"] = kw["policy_id"]
+            kw["recall_procedure"]("hospital_admission", "covered", "missing")
+            # H opens a different record (as it once did from the portal's demo hint) and tries to hand it off
+            self.log["handoff"] = kw["hand_off"](dict(FACTS, policy_id="UK-99204", coverage="covered", estimate_state="missing"))
+            wrong = outcome("coordinator_handoff")
+            wrong.policy_id = "UK-99204"
+            return wrong
+
+        c = self.run_call(other_policy, "request_written_estimate")
+        self.assertEqual(seen["policy_id"], "UK-88412")
+        self.assertIn("error", self.log["handoff"])
+        self.assertEqual((c["status"], c["handoffs"], c["stop"]["reason"]), ("human_review", 0, "policy_mismatch"))
+
+    def test_reading_the_spoken_policy_number(self):
+        cases = {
+            "My policy number is UK88412. Of course.": "UK-88412",
+            "it is U K 8 8 4 1 2": "UK-88412",
+            "uk 99204 please": "UK-99204",
+            "Wrenfield Mutual Assistance, how can I help? Hi,": None,
+            "I've been admitted, can you check my cover?": None,
+            "ref UK-884123": None,  # six digits is not a policy number
+        }
+        for transcript, expected in cases.items():
+            self.assertEqual(app._spoken_policy(transcript), expected, transcript)
+
+    def test_the_coordinators_reason_is_saved_with_the_procedure_and_recalled(self):
+        said = "Rider 8B only allows a guarantee once we have a written estimate."
+
+        def teach(kw):
+            kw["recall_procedure"]("hospital_admission", "covered", "missing")
+            h = kw["hand_off"](dict(FACTS, coverage="covered", estimate_state="missing"))
+            self.log["trace"] = h["coordinator_actions"]
+            kw["save_procedure"]({"when": A, "action": h["chosen_action"], "description": "d"})
+            return outcome("coordinator_handoff")
+
+        with mock.patch.object(app, "run_call", lambda **kw: (teach(kw), {"seconds": 1.0, "status": "idle"})):
+            call_id = app.new_call(app.NewCall(policy="UK-88412"))["call_id"]
+            case = app.CASES[call_id]
+            while case["status"] != "awaiting_coordinator":
+                time.sleep(0.02)
+            with self.assertRaises(app.HTTPException):
+                app.record_action(call_id, app.Action(kind="reason", text=" "))  # nothing heard
+            app.record_action(call_id, app.Action(kind="open_evidence"))
+            app.record_action(call_id, app.Action(kind="choice", action="request_written_estimate"))
+            app.record_action(call_id, app.Action(kind="reason", text="first try"))
+            app.record_action(call_id, app.Action(kind="reason", text=said))  # answered again: the last one counts
+            app.record_action(call_id, app.Action(kind="save"))
+            while case["status"] != "done":
+                time.sleep(0.02)
+
+        reasons = [a for a in self.log["trace"] if a["kind"] == "reason"]
+        self.assertEqual([(a["text"], a["question"]) for a in reasons], [(said, store.WHY_PROMPTS["request_written_estimate"])])
+        rule = store.all_rules()[0]
+        self.assertEqual(rule["reason"], said)
+        document = memory.document(rule)
+        self.assertIn(f'Reason the coordinator gave when asked why: "{said}"', document)
+        self.assertEqual(document.count(said), 1)  # once, as her reason, not again in the list of steps
+
+        c = self.run_call(self.second_call)
+        self.assertEqual(self.log["recall"]["reason_the_coordinator_gave"], said)
+        self.assertTrue(any(said in e["text"] for e in c["events"]))
+
+    def test_a_procedure_can_be_taught_without_a_reason(self):
+        self.run_call(self.first_call, "request_written_estimate")
+        rule = store.all_rules()[0]
+        self.assertEqual(rule["reason"], "")
+        self.assertNotIn("Reason the coordinator gave", memory.document(rule))
+
     def test_state_has_the_fields_the_ui_reads(self):
         c = self.run_call(self.first_call, "request_written_estimate")
         state = app.state()
-        self.assertEqual(sorted(state), ["actions", "cases", "integrations", "memory", "rules"])
+        self.assertEqual(sorted(state), ["actions", "cases", "integrations", "memory", "prompts", "rules"])
+        self.assertEqual(sorted(state["prompts"]["why"]), sorted(store.ACTIONS))  # a spoken question for every choice
         for field in ("status", "handoffs", "stop", "memory", "rule_saved", "rule_used", "facts", "actions", "outcome", "events"):
             self.assertIn(field, c)
 

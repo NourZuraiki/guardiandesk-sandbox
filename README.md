@@ -56,7 +56,7 @@ python -m pip install -r orchestrator/requirements.txt
 uvicorn orchestrator.app:app --port 8000
 ```
 
-Open `http://localhost:8000`. Keys go in `.env` at the repository root (gitignored):
+Open `http://localhost:8000` for the coordinator view and `http://localhost:8000/call` for the caller's side: a microphone button that records the call in the browser, with a staged recording and a file upload as fallbacks. The microphone needs `localhost` or https. Keys go in `.env` at the repository root (gitignored):
 
 | Key | Used for | Without it |
 | --- | --- | --- |
@@ -73,7 +73,10 @@ The UI polls `GET /api/state` and posts to four endpoints. Fields are only ever 
 | --- | --- | --- |
 | `POST /api/transcribe` | multipart `file` (mp3, m4a, or a browser `MediaRecorder` blob: webm and mp4 both work) | Returns `{"transcript"}` from ElevenLabs Scribe |
 | `POST /api/calls` | `{"transcript": "..."}` or `{"policy": "UK-88412"}` for a prepared transcript | Starts one H session. Returns `{"call_id"}` |
-| `POST /api/cases/{call_id}/actions` | `{"kind": "open_evidence"}`, `{"kind": "choice", "action": "<id>"}`, `{"kind": "save"}` | Records one coordinator action. `save` returns the trace to H. Only while the case is `awaiting_coordinator` |
+| `POST /api/cases/{call_id}/actions` | `{"kind": "open_evidence"}`, `{"kind": "choice", "action": "<id>"}`, `{"kind": "reason", "text": "..."}`, `{"kind": "portal", "text": "..."}`, `{"kind": "save"}` | Records one coordinator action. `reason` is her answer to "why?"; `portal` is a step the portal watcher saw. `save` returns the trace to H. Only while the case is `awaiting_coordinator` |
+| `GET /portal?policy=UK-88412&nomodal=1&watch=<call id>` | none | The legacy portal with a recording bar. Each tab, button and field the coordinator uses is sent to that case as a `portal` action. The PIN is never read |
+| `GET /api/voice/{name}` | none | GuardianDesk's spoken lines as ElevenLabs audio: `stuck`, and `why_<action id>`. The text is in `prompts` in the state |
+| `GET /api/staged-call` | none | The staged recording (mp3), for the caller page's no-microphone fallback. 404 where the build has none |
 | `POST /api/memory/ask` | `{"question": "..."}` | Plain-English answer from Cognee about what has been learned (about 3 seconds) |
 | `POST /api/reset` | `{}` | Clears calls and both memories |
 
@@ -82,7 +85,7 @@ The UI polls `GET /api/state` and posts to four endpoints. Fields are only ever 
 - `cases[]`, one per call:
   - `status`: `running`, `awaiting_coordinator`, `learning`, `done` or `human_review`
   - `handoffs`: 1 if H stopped for the coordinator, 0 if it did not. This is the number to juxtapose between the two calls
-  - `stop`: why H stopped, `{"reason", "text"}`. Reasons: `no_learned_procedure`, `critical`, `lookup_failed`, `no_decision`, `no_answer`, `error`
+  - `stop`: why H stopped, `{"reason", "text"}`. Reasons: `no_learned_procedure`, `critical`, `no_policy_number`, `policy_mismatch`, `lookup_failed`, `no_decision`, `no_answer`, `error`
   - `memory`: how memory answered, `{"source", "seconds", "distance", "text"}`. `source` is `cognee`, `json_fallback` or `json`; `text` is the stored procedure Cognee returned
   - `rule_saved` (learned on this call) and `rule_used` (recalled on this call)
   - `facts`: `policy_id`, `policyholder`, `coverage`, `estimate_state`, `rider_code`, `rider_excerpt`, `reason`
@@ -95,7 +98,7 @@ The UI polls `GET /api/state` and posts to four endpoints. Fields are only ever 
 - `memory`: Cognee's state, `{"enabled", "ready", "error", "version"}`
 - `integrations`: which of `zendesk`, `elevenlabs`, `cognee` are live
 
-A live spoken call from the browser:
+`dashboard/call.html` already does the following. To place a live spoken call from another page:
 
 ```js
 const stream = await navigator.mediaDevices.getUserMedia({ audio: true });

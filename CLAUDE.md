@@ -30,12 +30,13 @@ See the [incident.io implementation plan](docs/superpowers/plans/2026-11-28-inci
 **When the agent stops for a human.** The app decides this from the tool calls, not the model.
 - No learned procedure for the verified facts: stop once, then learn.
 - A critical case (an exclusion applies, or the cover cannot be established): stop every time. Nothing is learned from these, by design. UK-99204 is the example.
-- The policy cannot be found, or H ends without a decision: human review.
+- The caller gave no policy number: human review, and no H session starts. The app reads the number from the transcript and tells H; with none, H once opened a demo policy listed on the portal's welcome page and answered for the wrong customer.
+- H opens a different policy from the one the caller gave, the policy cannot be found, or H ends without a decision: human review.
 - Anything sent or paid: always a human. A learned procedure only drafts, and the portal PIN never goes to the agent.
 - If a learned procedure applies, the handoff tool refuses: the agent may not stop for a human it does not need.
 
 **Rules that do not move.**
-- "Watching" means the named actions captured on our own review card. Do not claim screen recording or anything broader.
+- "Watching" means actions, not video. On a case it does not know, GuardianDesk notes (a) what the coordinator does in the legacy portal, through the watcher the app adds at `/portal?watch=<call id>` (tabs opened, buttons pressed, fields set; never the PIN), (b) her choice and Save on the review card, and (c) her spoken answer when an ElevenLabs voice asks why. All of it is saved with the procedure in Cognee. Say "watches and records what she does in the portal". Do not say it records video of the screen.
 - A procedure is applied only when its stored conditions (case type, coverage, estimate state) equal the new facts exactly. Cognee finds candidates; the exact check decides.
 - The reply read to the caller is fixed wording per action (`store.REPLIES`). H does not write it, because it sometimes claimed a request had been sent.
 - Cognee is the memory recall reads from. `data/rules.json` is the audit log and the automatic fallback, and the screen says which one answered.
@@ -95,6 +96,7 @@ See the [incident.io implementation plan](docs/superpowers/plans/2026-11-28-inci
 - `orchestrator/app.py` FastAPI app: calls, coordinator action capture, Scribe upload, state
 - `orchestrator/memory.py` Cognee on its own thread: remember, recall, forget, ask
 - `dashboard/index.html` the coordinator screen
+- `dashboard/call.html` the caller's side, at `/call`: microphone button, staged-recording and upload fallbacks, and the calls side by side
 - `.env` keys (gitignored): `HAI_API_KEY`, `LLM_API_KEY` (OpenAI, for Cognee), `ELEVENLABS_API_KEY`, `ZENDESK_SUBDOMAIN`, `ZENDESK_EMAIL`, `ZENDESK_API_TOKEN`
 - `data/` runtime state (gitignored)
 

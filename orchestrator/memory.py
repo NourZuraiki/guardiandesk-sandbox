@@ -109,7 +109,9 @@ async def _init() -> None:
 def document(rule: dict) -> str:
     """The text Cognee stores for one procedure. The last line is the machine-readable record."""
     when, src = rule["when"], rule["source_case"]
-    steps = "; ".join(a["label"] for a in rule["source_actions"])
+    steps = "; ".join(a["label"] for a in rule["source_actions"] if a.get("kind") != "reason")
+    reason = (rule.get("reason") or "").strip()
+    why = f'Reason the coordinator gave when asked why: "{reason}"\n' if reason else ""
     record = {"rule_id": rule["rule_id"], "key": rule["key"], "when": when, "action": rule["action"]}
     return (
         f"GuardianDesk learned procedure {rule['rule_id']}.\n"
@@ -118,6 +120,7 @@ def document(rule: dict) -> str:
         f"Action: {rule['action']}. {rule['action_label']}.\n"
         f"Learned from the coordinator's actions on {src.get('call_id')} "
         f"(policy {src.get('policy_id')}, rider {src.get('rider_code')}): {steps}.\n"
+        f"{why}"
         f"Record: {json.dumps(record, sort_keys=True)}"
     )
 
