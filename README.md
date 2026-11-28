@@ -31,23 +31,36 @@ python -m unittest discover -s tests -v
 
 The tests use a mocked H client and need no API credits.
 
-## Deploy the dashboard to Vercel
+## Deploy GuardianDesk
 
-Run the FastAPI service on a persistent host with a single worker. The current app keeps active calls and coordinator handoffs in memory and writes learned procedures to `data/rules.json`. Give the service a writable, persistent `data/` directory to retain procedures across restarts.
+The hosted dashboard is on [Vercel](https://guardiandesk-sandbox.vercel.app/). The FastAPI backend runs on [Render](https://guardiandesk-api.onrender.com/).
 
-Use the repository root for the backend, install `orchestrator/requirements.txt`, and start it with:
+### FastAPI on Render
+
+The `guardiandesk-api` web service uses the Python runtime, the `main` branch, and the repository root.
+
+| Setting | Value |
+| --- | --- |
+| Build command | `python -m pip install -r orchestrator/requirements.txt` |
+| Start command | `uvicorn orchestrator.app:app --host 0.0.0.0 --port "$PORT" --workers 1` |
+| Health check | `/api/state` |
+
+Set sponsor keys in the Render service’s **Environment** settings. The key names are listed in [Run the GuardianDesk app](#run-the-guardiandesk-app). **Save and deploy** applies environment changes to the running service. The hosted API is publicly reachable by default. Restrict access to the dashboard and the direct API before enabling live sponsor credentials. [Render environment variable docs](https://render.com/docs/configure-environment-variables)
+
+Active calls and coordinator handoffs live in one FastAPI worker. The free Render service can sleep and loses file-backed learned procedures on restart. Use a persistent disk mounted at the backend’s `data/` directory to retain local procedures. For a container host, build from the repository root with `docker build -f orchestrator/Dockerfile -t guardiandesk-api .` and mount a writable volume at `/app/data` for UID and GID 10001. [Render free-tier limits](https://render.com/docs/free)
+
+### Dashboard on Vercel
+
+Keep the Vercel project root at the repository root. Set `GUARDIANDESK_API_ORIGIN` to `https://guardiandesk-api.onrender.com` in the Preview and Production environments. The [Vercel config](vercel.mjs) forwards `/api/*` to that origin.
+
+Both hosts were set up for manual deploys. A Git push by itself does not update the live app. After deploying, check:
 
 ```bash
-uvicorn orchestrator.app:app --host 0.0.0.0 --port "${PORT:-8000}" --workers 1
+curl --fail --silent --show-error https://guardiandesk-api.onrender.com/api/state
+curl --fail --silent --show-error https://guardiandesk-sandbox.vercel.app/api/state
 ```
 
-For a container host, build from the repository root with `docker build -f orchestrator/Dockerfile -t guardiandesk-api .`. Mount a persistent volume at `/app/data` writable by UID and GID 10001. The container uses `PORT` when the host supplies it and defaults to 8000.
-
-Set `HAI_API_KEY` on the backend for live calls. Set the optional ElevenLabs and Zendesk credentials there as needed.
-
-Import the GitHub repository into Vercel and keep the project root at the repository root. Set `GUARDIANDESK_API_ORIGIN` to the backend's HTTPS origin, for example `https://guardiandesk-api.example.com`. [Vercel project import and deployment](https://vercel.com/docs/projects/deploy-from-cli)
-
-The [Vercel config](vercel.mjs) serves the dashboard and forwards its `/api/*` requests to FastAPI. Keep the demo restricted to your team before enabling live sponsor credentials. Verify the deployed dashboard and `/api/state`, then run a Marsh call and check that coordinator actions can resume the same H session.
+Both commands should return JSON with `cases`, `rules`, and `integrations`. An HTTP 200 confirms routing and backend health. Run a Marsh call in an authorized demo to verify the H Company key and coordinator handoff.
 
 ## Run the GuardianDesk app
 
