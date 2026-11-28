@@ -142,7 +142,7 @@ Say this plainly if a judge asks.
 
 **Staged or simulated**
 - The insurer, the people, the policies and the hospital are fictional. The policy system is our own mock.
-- Tickets say "(simulated)" unless Zendesk keys are in `.env`.
+- Tickets and incidents are simulated unless the Zendesk and incident.io keys are in `.env`. The coordinator view shows them without a label; the Zendesk and incident.io pills at the top are lit only when the real service is connected. The log and the caller page still say "(simulated)".
 - GuardianDesk records the coordinator's actions in the policy system, not video of her screen. It never reads the PIN.
 - The second call uses the same policy, `UK-88412`. It is the only record in the mock that is covered with no estimate.
 - The reply read to the caller is fixed wording per action. Nothing is sent to a hospital and nothing is paid.

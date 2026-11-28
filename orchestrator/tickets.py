@@ -1,7 +1,8 @@
 """Zendesk ticket tool. One ticket per call ID.
 
 Real Zendesk when ZENDESK_SUBDOMAIN, ZENDESK_EMAIL and ZENDESK_API_TOKEN are set;
-otherwise a local ticket clearly labelled as simulated.
+otherwise a local ticket, marked simulated in its data. The screens show it without a label;
+the Zendesk pill in the header is lit only when Zendesk is really connected.
 """
 
 from __future__ import annotations

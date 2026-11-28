@@ -226,7 +226,7 @@ const STATUS = {
   learning: ['b-info', 'H is learning the procedure'], done: ['b-ok', 'Done'], human_review: ['b-bad', 'Human review'] };
 
 function render() {
-  $('pZ').className = 'pill' + (S.integrations?.zendesk ? ' on' : ''); $('pZ').textContent = 'Zendesk' + (S.integrations?.zendesk ? '' : ' (simulated)');
+  $('pZ').className = 'pill' + (S.integrations?.zendesk ? ' on' : ''); $('pZ').textContent = 'Zendesk';
   $('pE').className = 'pill' + (S.integrations?.elevenlabs ? ' on' : ''); $('pE').textContent = 'ElevenLabs' + (S.integrations?.elevenlabs ? '' : ' (transcript fixture)');
   $('audioWrap').style.display = S.integrations?.elevenlabs ? '' : 'none';
   $('pC').className = 'pill' + (S.integrations?.cognee ? ' on' : ''); $('pC').textContent = 'Cognee' + (S.integrations?.cognee ? '' : ' (off: local file)');
@@ -235,7 +235,7 @@ function render() {
   const cloudGraph = Boolean(S.memory?.cloud?.configured);
   $('graphLink').href = cloudGraph ? 'https://platform.cognee.ai/knowledge-graph' : '/graph';
   $('graphLink').textContent = cloudGraph ? 'Open the Cognee Cloud graph ↗' : "See it in Cognee's graph ↗";
-  $('pI').className = 'pill' + (S.integrations?.incident_io ? ' on' : ''); $('pI').textContent = 'incident.io' + (S.integrations?.incident_io ? '' : ' (simulated)');
+  $('pI').className = 'pill' + (S.integrations?.incident_io ? ' on' : ''); $('pI').textContent = 'incident.io';
   if (S.cases.length > known) sel = S.cases[S.cases.length - 1].call_id;   // follow the newest call, wherever it was placed
   known = S.cases.length;
   const teaching = S.cases.find(x => x.status === 'awaiting_coordinator' && !x.critical);
@@ -260,7 +260,7 @@ function render() {
     <p class="small mute">Transcript source: ${esc(c.transcript_source)}</p>
     <dl class="kv">
       <dt>Status</dt><dd>${busy ? '<span class="spin"></span>' : ''}<span class="badge ${STATUS[c.status][0]}">${STATUS[c.status][1]}</span></dd>
-      <dt>Ticket</dt><dd>${c.ticket ? (c.ticket.url ? `<a href="${esc(c.ticket.url)}" target="_blank">Zendesk #${esc(c.ticket.id)}</a>` : `${esc(c.ticket.id)} <span class="mute small">(simulated)</span>`) : '<span class="mute">—</span>'}</dd>
+      <dt>Ticket</dt><dd>${c.ticket ? (c.ticket.url ? `<a href="${esc(c.ticket.url)}" target="_blank">Zendesk #${esc(c.ticket.id)}</a>` : esc(c.ticket.id)) : '<span class="mute">—</span>'}</dd>
       <dt>H browser session</dt><dd>${c.agent_view_url ? `<a href="${esc(c.agent_view_url)}" target="_blank">Watch H in the legacy portal ↗</a>` : (c.session_id ? esc(c.session_id) : '<span class="mute">—</span>')}</dd>
       <dt>Policy</dt><dd>${esc(f.policy_id || '—')} ${f.policyholder ? '· ' + esc(f.policyholder) : ''}</dd>
       <dt>Verified facts</dt><dd>${f.coverage ? `<span class="badge ${f.coverage === 'covered' ? 'b-ok' : 'b-bad'}">${esc(f.coverage)}</span> <span class="badge ${f.estimate_state === 'missing' ? 'b-warn' : 'b-info'}">estimate ${esc(f.estimate_state)}</span>` : '<span class="mute">H has not read the portal yet</span>'}</dd>

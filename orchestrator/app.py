@@ -199,8 +199,7 @@ def _run(call_id: str) -> None:
             if case["incident"] is None:  # H may repeat a tool call; raise the incident once
                 inc = incidents.create(call_id, case["spoken_policy"], critical, (case["ticket"] or {}).get("id", ""))
                 case["incident"] = inc
-                where = "simulated, incident.io not configured" if inc["simulated"] and not inc["error"] else inc["error"] or "incident.io"
-                _event(case, f"Incident {inc['reference']} raised ({where})", "critical")
+                _event(case, f"Incident {inc['reference']} raised" + (f" ({inc['error']})" if inc["error"] else ""), "critical")
             return {
                 "found": False,
                 "critical": True,

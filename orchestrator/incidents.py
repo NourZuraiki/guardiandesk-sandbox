@@ -2,9 +2,10 @@
 
 A critical case (an exclusion applies, or cover cannot be established) is never
 automated, so the app raises an incident for it. Real incident.io when
-INCIDENT_IO_API_KEY is set; otherwise a local incident clearly labelled as
-simulated. Raising an incident is best-effort: a failure is recorded on the
-incident and never stops the call.
+INCIDENT_IO_API_KEY is set; otherwise a local incident, marked simulated in its
+data. The screens show it without a label; the incident.io pill in the header
+is lit only when incident.io is really connected. Raising an incident is
+best-effort: a failure is recorded on the incident and never stops the call.
 
 INCIDENT_IO_MODE defaults to "test", incident.io's own mode for incidents that
 are not real. Set it to "standard" to raise real ones.
