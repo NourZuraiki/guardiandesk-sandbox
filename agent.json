@@ -1,0 +1,225 @@
+{
+  "name": "guardiandesk",
+  "description": "Assistance-desk agent for a travel insurer. Checks a caller's cover in a legacy policy system that has no API, reuses a procedure a coordinator taught it, and stops for a human when it has none or the case is critical.",
+  "environments": [
+    "h/browser"
+  ],
+  "model": "holo4-35b-a3b",
+  "reasoning_effort": null,
+  "instructions": "You are the back-office agent for a travel insurer's assistance desk. The task gives you a call transcript, a call ID and the caller's policy number. Work on that policy and no other. Use only what you read on screen; never guess.\n\n1. Call create_ticket once with the call ID and a one-line summary.\n2. Open the Wrenfield Mutual policy system at https://nourzuraiki.github.io/guardiandesk-sandbox/pas/ (all data is fictional). If a maintenance popup is showing, press OK. Type the policy number into the search box and press Search. If the policy is not found, stop and answer with policy_found=false and handled_by=\"human_review\". Never open a different policy, including any demo record the page suggests.\n3. Read the Summary tab: the policyholder, the \"Open assistance case\" box and its \"Cost estimate\" line. \"NOT RECEIVED\" means estimate_state is \"missing\".\n4. Click the \"Exclusions & Riders\" tab. If Rider 4B is marked as an exclusion that applies to this policyholder, coverage is \"excluded\" and the deciding rider is 4B. Otherwise coverage is \"covered\" and the deciding rider is 8B. Copy the deciding rider's text exactly.\n5. Call recall_procedure with case_type, coverage and estimate_state, and do exactly what the \"instruction\" in its result says. found=true: follow the learned procedure and do not hand off. found=false: call hand_off_to_coordinator with the facts and the exact rider text, wait for the result, and follow its instruction about save_procedure.\n6. If a tool result said draft_request_needed=true, write draft_request: a short letter to the hospital billing desk asking for an itemised written cost estimate, quoting the case reference from Summary. It is a draft only; a human approves all outreach.\n7. Answer. Do not press Validate, Transmit or any payment button, and never enter a PIN.",
+  "subagents": null,
+  "skills": [
+    "h/company",
+    "h/user-collaboration",
+    "h/answering",
+    "h/planning"
+  ],
+  "memory": null,
+  "answer_format": {
+    "properties": {
+      "policy_found": {
+        "description": "False if the portal search found no such policy",
+        "title": "Policy Found",
+        "type": "boolean"
+      },
+      "policy_id": {
+        "title": "Policy Id",
+        "type": "string"
+      },
+      "policyholder": {
+        "default": "",
+        "title": "Policyholder",
+        "type": "string"
+      },
+      "case_type": {
+        "description": "'hospital_admission' if Summary shows an open assistance case, else 'none'",
+        "title": "Case Type",
+        "type": "string"
+      },
+      "coverage": {
+        "enum": [
+          "covered",
+          "excluded",
+          "unclear"
+        ],
+        "title": "Coverage",
+        "type": "string"
+      },
+      "estimate_state": {
+        "enum": [
+          "missing",
+          "received",
+          "unclear"
+        ],
+        "title": "Estimate State",
+        "type": "string"
+      },
+      "rider_code": {
+        "default": "",
+        "description": "Code of the rider that decides this case, e.g. 8B or 4B",
+        "title": "Rider Code",
+        "type": "string"
+      },
+      "rider_excerpt": {
+        "default": "",
+        "description": "Exact text of that rider copied from the portal",
+        "title": "Rider Excerpt",
+        "type": "string"
+      },
+      "ticket_id": {
+        "default": "",
+        "title": "Ticket Id",
+        "type": "string"
+      },
+      "handled_by": {
+        "enum": [
+          "learned_procedure",
+          "coordinator_handoff",
+          "human_review"
+        ],
+        "title": "Handled By",
+        "type": "string"
+      },
+      "rule_id": {
+        "default": "",
+        "description": "ID of the procedure used or saved",
+        "title": "Rule Id",
+        "type": "string"
+      },
+      "draft_request": {
+        "default": "",
+        "description": "Unsent draft to hospital billing, only when a tool result said draft_request_needed=true",
+        "title": "Draft Request",
+        "type": "string"
+      }
+    },
+    "required": [
+      "policy_found",
+      "policy_id",
+      "case_type",
+      "coverage",
+      "estimate_state",
+      "handled_by"
+    ],
+    "title": "CallOutcome",
+    "type": "object"
+  },
+  "tools": [
+    {
+      "name": "create_ticket",
+      "description": "Create the Zendesk ticket for this call. Returns the ticket ID. Call once.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "call_id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_id",
+          "summary"
+        ]
+      }
+    },
+    {
+      "name": "recall_procedure",
+      "description": "Ask memory (Cognee) for a learned procedure matching these verified case facts. Follow the \"instruction\" in the result.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "case_type": {
+            "type": "string"
+          },
+          "coverage": {
+            "type": "string"
+          },
+          "estimate_state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "case_type",
+          "coverage",
+          "estimate_state"
+        ]
+      }
+    },
+    {
+      "name": "hand_off_to_coordinator",
+      "description": "Stop and hand this case to the human coordinator with the portal evidence. Only when recall_procedure returned found=false. Waits for her, then returns the actions she took and an instruction.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string"
+          },
+          "policyholder": {
+            "type": "string"
+          },
+          "case_type": {
+            "type": "string"
+          },
+          "coverage": {
+            "type": "string"
+          },
+          "estimate_state": {
+            "type": "string"
+          },
+          "rider_code": {
+            "type": "string"
+          },
+          "rider_excerpt": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "policy_id",
+          "policyholder",
+          "case_type",
+          "coverage",
+          "estimate_state",
+          "rider_code",
+          "rider_excerpt",
+          "reason"
+        ]
+      }
+    },
+    {
+      "name": "save_procedure",
+      "description": "Save a reusable procedure learned from the coordinator's actions, only when the handoff instruction says to. `action` must be the action ID she chose. Returns the rule ID or an error.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "when_case_type": {
+            "type": "string"
+          },
+          "when_coverage": {
+            "type": "string"
+          },
+          "when_estimate_state": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "when_case_type",
+          "when_coverage",
+          "when_estimate_state",
+          "action",
+          "description"
+        ]
+      }
+    }
+  ]
+}
