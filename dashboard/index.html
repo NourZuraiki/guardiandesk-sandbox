@@ -254,7 +254,7 @@ function render() {
   document.body.classList.toggle('incident-live', incLive);
   const incHtml = inc ? `<div class="incident ${incLive ? 'live' : ''}" role="alert"><span class="recdot"></span><div>INCIDENT RAISED · ${inc.url ? `<a href="${esc(inc.url)}" target="_blank">${esc(inc.reference)} ↗</a>` : esc(inc.reference)}
       <div class="small">${esc(inc.title)}</div>
-      <div class="small">Raised at ${esc(inc.at)}${inc.simulated ? ' · simulated' : ' in incident.io'}</div></div></div>` : '';
+      <div class="small">Raised at ${esc(inc.at)}${inc.simulated ? '' : ' in incident.io'}</div></div></div>` : '';
   $('call').innerHTML = incHtml + `
     <blockquote class="quote">${esc(c.transcript)}</blockquote>
     <p class="small mute">Transcript source: ${esc(c.transcript_source)}</p>
