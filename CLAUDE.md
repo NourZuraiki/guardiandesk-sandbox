@@ -9,13 +9,23 @@
 
 ## Concept
 
-**Current plan (28 November, 10:55): hospital only.** This supersedes the flight demo and the typed-rule "Ask" that earlier versions of this file described. Flights, incident.io and AWS are deferred; the portal still has the flight fixtures.
+**Current plan (28 November) — hospital assistance.** The existing demo teaches and reuses a coordinator procedure. The next planned extension uses incident.io to flag a hospital deposit risk. Flights and AWS are deferred.
 
 GuardianDesk is a travel insurer's assistance desk working through a 20-year-old policy system that has no API. Pitch line: "GuardianDesk learns how experienced coordinators handle tricky cases by watching them work. On the next matching call, it already knows what to do."
 
 **Demo, in two parts.**
 1. **First call: it does not know, so it asks.** A fictional caller says they have been admitted to hospital and gives policy UK-88412. ElevenLabs Scribe transcribes the audio (a staged recording or a live microphone capture). H creates a Zendesk ticket through a tool, searches the legacy portal in the browser and reads Summary and Exclusions & Riders: covered, estimate missing, Rider 8B. It asks Cognee for a learned procedure and finds none, so it stops for the coordinator. She opens the rider evidence, chooses "Request written estimate" and clicks Save draft. Those named actions go back to H, which proposes a procedure; the app validates it against what she did and writes it to Cognee.
 2. **Second call, same question: it knows.** A fresh call, ticket and H session. H verifies the policy again, recalls the procedure from Cognee, and the operator's reply and an unsent estimate request are ready with zero handoffs. Show the two calls side by side: 1 handoff against 0, and the procedure text Cognee returned.
+
+### Planned demo extension — anticipate a hospital deposit
+
+On the **second Marsh call (UK-88412)**, the dashboard can show **H finished** and **Draft ready · approval pending** together. The staged hospital deadline is **5:00 p.m. local hospital time**. The hospital will ask Eleanor to pay a deposit if it has no guarantee by then, and the written estimate needed to review the guarantee is still missing.
+
+Advance the labelled demo clock from **4:29 p.m.** to **4:30 p.m.** If the estimate is still missing and the draft still needs review, GuardianDesk sends one incident.io alert to the on-call assistance coordinator. The alert gives the deadline, the blocker, the next action, and a case or ticket link when available. If the estimate has already arrived, the same clock advance stays quiet.
+
+The learned procedure prepares the draft. The deadline check identifies the risk while a human can still intervene. The coordinator acknowledges in incident.io and handles follow-up.
+
+See the [incident.io implementation plan](docs/superpowers/plans/2026-11-28-incident-io-anticipation.md) for the trigger, alert routing, dashboard changes, tests, and rehearsal.
 
 **When the agent stops for a human.** The app decides this from the tool calls, not the model.
 - No learned procedure for the verified facts: stop once, then learn.
@@ -38,7 +48,8 @@ GuardianDesk is a travel insurer's assistance desk working through a 20-year-old
 | ElevenLabs | Scribe transcribes the staged call recording that starts the flow |
 | Zendesk | One ticket per call; the unsent draft is added as an internal note |
 | Cognee | The memory: each learned procedure is stored with `remember` and found with `recall` (needs an OpenAI key as `LLM_API_KEY`) |
-| incident.io, AWS | Deferred |
+| incident.io | Planned on-call alert for an approaching hospital deposit deadline |
+| AWS | Deferred |
 
 ## The mock policy system: `pas/index.html`
 

@@ -31,6 +31,24 @@ python -m unittest discover -s tests -v
 
 The tests use a mocked H client and need no API credits.
 
+## Deploy the dashboard to Vercel
+
+Run the FastAPI service on a persistent host with a single worker. The current app keeps active calls and coordinator handoffs in memory and writes learned procedures to `data/rules.json`. Give the service a writable, persistent `data/` directory to retain procedures across restarts.
+
+Use the repository root for the backend, install `orchestrator/requirements.txt`, and start it with:
+
+```bash
+uvicorn orchestrator.app:app --host 0.0.0.0 --port "${PORT:-8000}" --workers 1
+```
+
+For a container host, build from the repository root with `docker build -f orchestrator/Dockerfile -t guardiandesk-api .`. Mount a persistent volume at `/app/data` writable by UID and GID 10001. The container uses `PORT` when the host supplies it and defaults to 8000.
+
+Set `HAI_API_KEY` on the backend for live calls. Set the optional ElevenLabs and Zendesk credentials there as needed.
+
+Import the GitHub repository into Vercel and keep the project root at the repository root. Set `GUARDIANDESK_API_ORIGIN` to the backend's HTTPS origin, for example `https://guardiandesk-api.example.com`. [Vercel project import and deployment](https://vercel.com/docs/projects/deploy-from-cli)
+
+The [Vercel config](vercel.mjs) serves the dashboard and forwards its `/api/*` requests to FastAPI. Keep the demo restricted to your team before enabling live sponsor credentials. Verify the deployed dashboard and `/api/state`, then run a Marsh call and check that coordinator actions can resume the same H session.
+
 ## Run the GuardianDesk app
 
 ```bash
