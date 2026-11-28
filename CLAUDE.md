@@ -9,47 +9,31 @@
 
 ## Concept
 
-GuardianDesk is a travel insurer's assistance desk that moves first when a trip goes wrong, working through a 20-year-old policy system that has no API. Pitch line: "Pay right, not more."
+**Current plan (28 November, 10:55): hospital only.** This supersedes the flight demo and the typed-rule "Ask" that earlier versions of this file described. Flights, incident.io and AWS are deferred; the portal still has the flight fixtures.
 
-The customer story is the headline (plan agreed 27 November). The differentiator is the Ask: when the agent meets something its playbook does not cover, it asks the coordinator once and keeps the answer as a rule. Punchline: "The people who know the process can't build the automation, and the people who build it don't know the process."
+GuardianDesk is a travel insurer's assistance desk working through a 20-year-old policy system that has no API. Pitch line: "GuardianDesk learns how experienced coordinators handle tricky cases by watching them work. On the next matching call, it already knows what to do."
 
-**Build order.**
-1. Act 1 end to end: ticket, policy audit, block or pre-fill, stop at Validate.
-2. The Ask beat on the Whitlock case. Budget 45 minutes.
-3. Act 2 only if 1 and 2 are solid by about 13:30. If only one of 2 and 3 fits, build the Ask.
+**Demo.**
+1. **Call.** A fictional caller says they have been admitted to hospital and gives policy UK-88412. ElevenLabs Scribe transcribes a short staged recording; a labelled transcript fixture is the fallback. The transcript starts an H session.
+2. **Lookup.** H creates a Zendesk ticket through a tool, then searches the legacy portal in the browser and reads Summary and Exclusions & Riders: covered, estimate missing, Rider 8B. With no saved procedure it hands off to the coordinator with the portal evidence.
+3. **Watch and learn.** The coordinator works the case on the review card: opens the rider evidence, chooses "Request written estimate", clicks Save draft. Those named actions are captured and returned to H through the handoff tool. H proposes a procedure; the app validates it against what she did and the verified facts, and saves it.
+4. **Next call.** A fresh call, ticket and H session. H verifies the policy again, recalls the procedure, and prepares the operator's reply and an unsent estimate request with zero handoffs.
 
-**Act 1, reactive (Rachel's brief).** A foreign hospital emails an admission at 2 AM and it lands as a Zendesk ticket.
-1. Parse the ticket: policy ID, hospital, diagnosis, estimated cost (may be missing).
-2. H agent opens the legacy policy system, dismisses the maintenance popup, searches the policy, reads Summary and Exclusions & Riders.
-3. Exclusion hit, or cost of £5,000 or more: stop, and raise an incident.io P1 for the on-call medical officer with the rider text as proof.
-4. Clean cover but no cost estimate: ElevenLabs phones the hospital billing desk (business to business, never the patient) to get the figure.
-5. H agent pre-fills the GOP Issuance form, presses Validate, and STOPS. A human enters the PIN and transmits.
-
-**The Ask (the differentiator).** The playbook is a plain text file in `prompts/` that the agent follows.
-1. The playbook starts with the clean path only (the Marsh case). It has no rule for exclusions.
-2. On the Whitlock case the agent reaches Rider 4B, finds nothing in the playbook, and pauses the live session.
-3. It asks the coordinator what to do, quoting the rider text from the screen. Text in the dashboard first; an ElevenLabs call to the coordinator is a stretch.
-4. The answer ("escalate to the medical officer") is appended to the playbook as a rule, and the session continues and raises the incident.
-5. The next case with that exclusion runs with no question. It asks once per gap, not once per case.
-6. Do not build a session recorder, and never claim the agent learned by watching. The human PIN step stays permanent by design.
-
-**Act 2, proactive (Nour's flip).** Weather cancels a flight. Nobody has claimed yet.
-1. Trigger: a "flight cancelled" event (mocked). Say "anticipate", never "predict". No forecasting model.
-2. H agent searches the same policy system by flight number, opens each policyholder, reads Rider 6A.
-3. For covered travellers it pre-fills the Disruption Claim within the rider limits, presses Validate, and STOPS for the human PIN.
-4. ElevenLabs places an outbound call to the traveller: you are covered, tonight's hotel is approved, your claim is already open.
-5. Budget one hour. Cut Act 2 first if behind. Act 1 stands alone.
+**Rules that do not move.**
+- "Watching" means the named actions captured on our own review card. Do not claim screen recording or anything broader.
+- A learned procedure only drafts. Outreach and payment need a human, and the portal PIN never goes to the agent.
+- A rule is recalled only on an exact match of case type, coverage and estimate state. A mismatch (for example UK-99204) hands off; a failed or ambiguous lookup goes to human review.
+- Memory is a JSON file (`data/rules.json`). Cognee is optional and must keep the same save and recall interface.
 
 ## Sponsor roles
 
 | Sponsor | Role |
 | --- | --- |
-| H Company | Agent that operates the legacy screen; Holo models |
-| Zendesk | Ticket intake and audit trail |
-| incident.io | Escalation in Act 1; one incident per disruption event in Act 2 |
-| ElevenLabs | Hospital billing call in Act 1; proactive traveller call in Act 2 (outbound calls need a Twilio number) |
-| Cognee | Optional: store the playbook rules and the coordinator's answers. A text file is enough for the demo |
-| AWS | Optional: Bedrock model for translating and extracting the clinical note |
+| H Company | Agent that operates the legacy portal and calls our tools (ticket, recall, handoff, save) |
+| ElevenLabs | Scribe transcribes the staged call recording that starts the flow |
+| Zendesk | One ticket per call; the unsent draft is added as an internal note |
+| Cognee | Optional replacement for the JSON rule store |
+| incident.io, AWS | Deferred |
 
 ## The mock policy system: `pas/index.html`
 
@@ -86,18 +70,21 @@ The customer story is the headline (plan agreed 27 November). The differentiator
 - Keep `pas/index.html` single-file and dependency-free.
 - Prefer small commits with plain messages.
 
-## Planned layout for build day
+## Layout
 
-- `pas/` the mock policy system (static)
-- `orchestrator/` FastAPI app: Zendesk webhook, extraction, H session for the policy audit, rule gate, incident.io or ElevenLabs, H session for the pre-fill
-- `dashboard/` split-screen demo: agent view on the left, coordinator dashboard with the approve gate on the right
-- `prompts/` the agent task prompts and `playbook.md`, the rules file the Ask appends to
+- `pas/` the mock policy system (static, served by GitHub Pages)
+- `orchestrator/h_agent.py` the H session, its prompt and the four custom tools
+- `orchestrator/store.py` the rule store: validate, save, recall
+- `orchestrator/tickets.py` Zendesk tickets; simulated and labelled as such when no Zendesk keys are set
+- `orchestrator/app.py` FastAPI app: calls, coordinator action capture, Scribe upload, state
+- `orchestrator/scout.py` runs one call from the terminal with a scripted coordinator
+- `dashboard/index.html` the coordinator screen
+- `.env` keys (gitignored): `HAI_API_KEY`, `ELEVENLABS_API_KEY`, `ZENDESK_SUBDOMAIN`, `ZENDESK_EMAIL`, `ZENDESK_API_TOKEN`
+- `data/` runtime state (gitignored)
 
-## Next steps
+Run: `.venv/bin/uvicorn orchestrator.app:app --port 8000`, then open `http://localhost:8000`.
 
-1. Confirm GitHub Pages is serving `pas/`.
-2. Scout Act 1: run `holo` against the hosted page for UK-99204 and ask whether a cardiac admission is covered, quoting the rider. Record steps and time.
-3. Scout the pre-fill for UK-88412 and confirm the agent stops after Validate.
-4. Scout the Ask: start a live session on UK-99204 with a playbook that has no exclusion rule, and confirm the agent pauses with a question, takes the answer through `send_message`, and continues.
-5. ElevenLabs plus Twilio: get one outbound call working.
-6. Ask the organisers whether pre-built code and mock sites are allowed.
+## Measured
+
+- One call through H takes about 95 to 115 seconds: roughly 55 seconds before the first tool call, then the portal lookup. Start the live call before you start talking.
+- `~/.config/hai/.env` stores the key in single quotes; strip them when reading it.

@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GuardianDesk</title>
+<style>
+  :root { --bg:#f4f2ee; --card:#fff; --ink:#16181d; --mute:#667085; --line:#e2ded6; --brand:#3b1d8f;
+          --ok:#0b7a4b; --okbg:#e6f5ee; --warn:#9a5b00; --warnbg:#fdf1dc; --bad:#a3261d; --badbg:#fbe9e7; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.45 -apple-system, "Segoe UI", Inter, sans-serif; }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; background:var(--ink); color:#fff; flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; letter-spacing:.2px; }
+  header .tag { color:#b9b4c9; font-size:12px; }
+  header .sp { flex:1; }
+  .pill { font-size:11px; padding:2px 8px; border-radius:99px; border:1px solid #555; color:#ddd; }
+  .pill.on { border-color:#59c796; color:#8ee6b9; }
+  button { font:inherit; padding:7px 12px; border-radius:7px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--brand); color:#fff; border-color:var(--brand); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  main { display:grid; grid-template-columns: minmax(0,1.05fr) minmax(0,1fr); gap:16px; padding:16px 20px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; padding:12px 16px; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
+  .card h2 { font-size:12px; text-transform:uppercase; letter-spacing:.8px; color:var(--mute); margin:0 0 10px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .calls { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+  .calls button.sel { border-color:var(--brand); box-shadow:0 0 0 2px #3b1d8f22; }
+  .kv { display:grid; grid-template-columns: 130px 1fr; gap:4px 10px; }
+  .kv dt { color:var(--mute); } .kv dd { margin:0; }
+  .badge { display:inline-block; font-size:11px; font-weight:600; padding:2px 8px; border-radius:99px; }
+  .b-ok { background:var(--okbg); color:var(--ok); } .b-warn { background:var(--warnbg); color:var(--warn); }
+  .b-bad { background:var(--badbg); color:var(--bad); } .b-info { background:#ece8f8; color:var(--brand); }
+  blockquote { margin:8px 0 0; padding:8px 12px; border-left:3px solid var(--brand); background:#f6f4fb; }
+  .quote { font-style:italic; }
+  ol.trace { margin:0; padding-left:20px; } ol.trace li { margin:3px 0; }
+  .events { max-height:230px; overflow:auto; font:12px/1.5 ui-monospace, Menlo, monospace; }
+  .events div { padding:1px 0; } .events .t { color:var(--mute); margin-right:8px; }
+  .ev-coordinator { color:#8a4b00; } .ev-learn, .ev-recall { color:var(--ok); } .ev-error { color:var(--bad); } .ev-handoff { color:var(--brand); }
+  .choice { display:block; border:1px solid var(--line); border-radius:8px; padding:9px 11px; margin:6px 0; cursor:pointer; }
+  .choice.on { border-color:var(--brand); background:#f6f4fb; }
+  .big { font-size:26px; font-weight:700; }
+  .draft { white-space:pre-wrap; background:#faf9f6; border:1px dashed var(--line); border-radius:8px; padding:10px; margin-top:6px; }
+  .mute { color:var(--mute); } .small { font-size:12px; }
+  .rule { border:1px solid var(--line); border-radius:8px; padding:9px 11px; margin-top:8px; }
+  .rule.hot { border-color:var(--ok); background:var(--okbg); }
+  a { color:var(--brand); }
+  .spin { display:inline-block; width:10px; height:10px; border:2px solid var(--brand); border-right-color:transparent; border-radius:50%; animation:s 0.8s linear infinite; vertical-align:-1px; margin-right:6px; }
+  @keyframes s { to { transform:rotate(360deg); } }
+  footer { padding:0 20px 20px; color:var(--mute); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GuardianDesk</h1><span class="tag">Assistance desk · coordinator view</span>
+  <span class="sp"></span>
+  <span class="pill on">H Agents API</span>
+  <span class="pill" id="pZ">Zendesk</span>
+  <span class="pill" id="pE">ElevenLabs</span>
+</header>
+<main>
+  <section>
+    <div class="card">
+      <h2>Incoming call</h2>
+      <div class="row">
+        <button class="primary" onclick="newCall('UK-88412')">New call · UK-88412</button>
+        <button onclick="newCall('UK-99204')">New call · UK-99204 (different case)</button>
+        <label class="row small" id="audioWrap" style="display:none">
+          <input type="file" id="audio" accept="audio/*" onchange="fromAudio(this)"> staged recording
+        </label>
+        <span class="sp" style="flex:1"></span>
+        <button onclick="resetAll()" title="Clear calls and learned procedures">Reset</button>
+      </div>
+      <div class="calls" id="calls" style="margin-top:10px"></div>
+      <div id="call"></div>
+    </div>
+    <div class="card"><h2>What happened</h2><div class="events" id="events"><span class="mute">No call yet.</span></div></div>
+  </section>
+  <section>
+    <div class="card" id="reviewCard"><h2>Coordinator review</h2><div id="review" class="mute">Nothing waiting for you.</div></div>
+    <div class="card"><h2>Result for this call</h2><div id="result" class="mute">—</div></div>
+    <div class="card"><h2>Learned procedures</h2><div id="rules" class="mute">None yet. GuardianDesk learns from what the coordinator does.</div></div>
+  </section>
+</main>
+<footer>All people, policies and hospitals are fictional. Nothing is sent or paid without a human: drafts stay unsent and the portal PIN is never given to the agent.</footer>
+
+<script>
+let S = { cases: [], rules: [], actions: {} }, sel = null, evidenceOpen = {};
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const api = (path, body) => fetch(path, { method: body === undefined ? 'GET' : 'POST',
+  headers: {'Content-Type':'application/json'}, body: body === undefined ? undefined : JSON.stringify(body) })
+  .then(async r => { if (!r.ok) throw new Error((await r.json()).detail || r.status); return r.json(); });
+
+async function newCall(policy, transcript) {
+  try { const r = await api('/api/calls', transcript ? { transcript } : { policy }); sel = r.call_id; tick(); }
+  catch (e) { alert(e.message); }
+}
+async function fromAudio(input) {
+  const f = input.files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('file', f);
+  const r = await fetch('/api/transcribe', { method:'POST', body: fd });
+  const j = await r.json(); input.value = '';
+  if (!r.ok) return alert(j.detail);
+  newCall(null, j.transcript);
+}
+async function resetAll() { try { await api('/api/reset', {}); sel = null; evidenceOpen = {}; tick(); } catch (e) { alert(e.message); } }
+async function act(kind, action) {
+  if (kind === 'open_evidence') evidenceOpen[sel] = true;
+  try { await api(`/api/cases/${sel}/actions`, { kind, action }); tick(); } catch (e) { alert(e.message); }
+}
+
+const STATUS = {
+  running: ['b-info', 'H is working in the portal'], awaiting_coordinator: ['b-warn', 'Waiting for coordinator'],
+  learning: ['b-info', 'H is learning the procedure'], done: ['b-ok', 'Done'], human_review: ['b-bad', 'Human review'] };
+
+function render() {
+  $('pZ').className = 'pill' + (S.integrations?.zendesk ? ' on' : ''); $('pZ').textContent = 'Zendesk' + (S.integrations?.zendesk ? '' : ' (simulated)');
+  $('pE').className = 'pill' + (S.integrations?.elevenlabs ? ' on' : ''); $('pE').textContent = 'ElevenLabs' + (S.integrations?.elevenlabs ? '' : ' (transcript fixture)');
+  $('audioWrap').style.display = S.integrations?.elevenlabs ? '' : 'none';
+  if (!sel && S.cases.length) sel = S.cases[S.cases.length - 1].call_id;
+  const c = S.cases.find(x => x.call_id === sel);
+  $('calls').innerHTML = S.cases.map(x => `<button class="${x.call_id === sel ? 'sel' : ''}" onclick="sel='${x.call_id}';render()">${x.call_id} <span class="badge ${STATUS[x.status][0]}">${STATUS[x.status][1]}</span></button>`).join('');
+  if (!c) { $('call').innerHTML = '<p class="mute">Start a call to begin.</p>'; $('events').innerHTML = '<span class="mute">No call yet.</span>'; $('review').innerHTML = 'Nothing waiting for you.'; $('review').className = 'mute'; $('result').innerHTML = '—'; renderRules(null); return; }
+  const f = c.facts || {}, busy = ['running','learning'].includes(c.status);
+  $('call').innerHTML = `
+    <blockquote class="quote">${esc(c.transcript)}</blockquote>
+    <p class="small mute">Transcript source: ${esc(c.transcript_source)}</p>
+    <dl class="kv">
+      <dt>Status</dt><dd>${busy ? '<span class="spin"></span>' : ''}<span class="badge ${STATUS[c.status][0]}">${STATUS[c.status][1]}</span></dd>
+      <dt>Ticket</dt><dd>${c.ticket ? (c.ticket.url ? `<a href="${esc(c.ticket.url)}" target="_blank">Zendesk #${esc(c.ticket.id)}</a>` : `${esc(c.ticket.id)} <span class="mute small">(simulated)</span>`) : '<span class="mute">—</span>'}</dd>
+      <dt>H browser session</dt><dd>${c.agent_view_url ? `<a href="${esc(c.agent_view_url)}" target="_blank">Watch H in the legacy portal ↗</a>` : (c.session_id ? esc(c.session_id) : '<span class="mute">—</span>')}</dd>
+      <dt>Policy</dt><dd>${esc(f.policy_id || '—')} ${f.policyholder ? '· ' + esc(f.policyholder) : ''}</dd>
+      <dt>Verified facts</dt><dd>${f.coverage ? `<span class="badge ${f.coverage === 'covered' ? 'b-ok' : 'b-bad'}">${esc(f.coverage)}</span> <span class="badge ${f.estimate_state === 'missing' ? 'b-warn' : 'b-info'}">estimate ${esc(f.estimate_state)}</span>` : '<span class="mute">H has not read the portal yet</span>'}</dd>
+    </dl>`;
+  $('events').innerHTML = c.events.map(e => `<div class="ev-${e.kind}"><span class="t">${e.t}</span>${esc(e.text)}</div>`).join('');
+  $('events').scrollTop = 1e6;
+
+  // Coordinator card: every control here is a named, captured action.
+  const R = $('review');
+  if (c.status === 'awaiting_coordinator') {
+    R.className = '';
+    const chosen = (c.actions.find(a => a.kind === 'choice') || {}).action;
+    R.innerHTML = `
+      <p><b>${esc(f.policy_id)} · ${esc(f.policyholder || '')}</b><br><span class="mute">H has no saved procedure for this case and needs your decision.</span></p>
+      <p class="small">${esc(f.reason || '')}</p>
+      ${evidenceOpen[sel]
+        ? `<blockquote><b>Rider ${esc(f.rider_code)}</b> (read by H in the portal)<br>${esc(f.rider_excerpt)}</blockquote>`
+        : `<button onclick="act('open_evidence')">Open rider ${esc(f.rider_code)} evidence</button>`}
+      <div style="margin-top:10px">
+        ${Object.entries(S.actions).map(([id, label]) => `<label class="choice ${chosen === id ? 'on' : ''}"><input type="radio" name="ch" ${chosen === id ? 'checked' : ''} onchange="act('choice','${id}')"> ${esc(label)}</label>`).join('')}
+      </div>
+      <button class="primary" ${chosen ? '' : 'disabled'} onclick="act('save')">Save draft</button>`;
+  } else { R.className = 'mute'; R.innerHTML = c.status === 'learning' ? '<span class="spin"></span>Your actions were sent to H. It is deriving a procedure.' : 'Nothing waiting for you.'; }
+
+  const o = c.outcome, res = $('result');
+  if (c.status === 'human_review') { res.className = ''; res.innerHTML = `<span class="badge b-bad">Routed to human review</span><p class="small">${esc(c.error || 'The policy lookup failed or was ambiguous, so GuardianDesk did not act.')}</p>`; }
+  else if (!o) { res.className = 'mute'; res.innerHTML = c.actions.length ? traceHtml(c) : '—'; }
+  else {
+    res.className = '';
+    const reused = o.handled_by === 'learned_procedure';
+    res.innerHTML = `
+      <div class="row" style="gap:22px;margin-bottom:8px">
+        <div><div class="big">${c.handoffs}</div><div class="small mute">coordinator handoffs</div></div>
+        <div><div class="big">${esc(c.rule_used || c.rule_saved || '—')}</div><div class="small mute">${reused ? 'procedure reused' : 'procedure learned'}</div></div>
+        <div><div class="big">${c.meta ? Math.round(c.meta.seconds) + 's' : '—'}</div><div class="small mute">H session time</div></div>
+      </div>
+      ${c.actions.length ? traceHtml(c) : ''}
+      ${o.customer_response ? `<p class="small mute" style="margin:10px 0 0">Operator follow-up (draft)</p><div class="draft">${esc(o.customer_response)}</div>` : ''}
+      ${o.draft_request ? `<p class="small mute" style="margin:10px 0 0">Request to hospital billing · <span class="badge b-warn">NOT SENT: needs coordinator approval</span></p><div class="draft">${esc(o.draft_request)}</div>` : ''}`;
+  }
+  renderRules(c);
+}
+function traceHtml(c) { return `<p class="small mute" style="margin:0 0 4px">Observed coordinator actions</p><ol class="trace">${c.actions.map(a => `<li>${esc(a.label)} <span class="mute small">${a.t}</span></li>`).join('')}</ol>`; }
+function renderRules(c) {
+  const el = $('rules');
+  if (!S.rules.length) { el.className = 'mute'; el.innerHTML = 'None yet. GuardianDesk learns from what the coordinator does.'; return; }
+  el.className = '';
+  el.innerHTML = S.rules.map(r => `<div class="rule ${c && (c.rule_used === r.rule_id || c.rule_saved === r.rule_id) ? 'hot' : ''}">
+    <b>${esc(r.rule_id)}</b> · ${esc(r.action_label)}
+    <div class="small">When: ${Object.entries(r.when).map(([k, v]) => `${esc(k.replace('_', ' '))} = <b>${esc(v)}</b>`).join(', ')}</div>
+    <div class="small mute">Learned from ${esc(r.source_case.call_id)} (${esc(r.source_case.policy_id)}), ${r.source_actions.length} observed actions${r.description ? ' · ' + esc(r.description) : ''}</div></div>`).join('');
+}
+let lastState = '';
+async function tick() {
+  try {
+    const next = await api('/api/state'), key = JSON.stringify(next);
+    if (key === lastState) return;  // redraw only on change, so controls stay put under the cursor
+    lastState = key; S = next; render();
+  } catch (e) {}
+}
+tick(); setInterval(tick, 1500);
+</script>
+</body>
+</html>
