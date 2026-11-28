@@ -1,0 +1,7 @@
+**
+!orchestrator/
+!orchestrator/*.py
+!orchestrator/requirements.txt
+!orchestrator/Dockerfile
+!dashboard/
+!dashboard/index.html
