@@ -238,10 +238,13 @@ function stepsFor(c, rules) {
   const f = c.facts || {}, steps = [], running = c.status === 'running';
   steps.push({ state: 'done', text: `Heard and transcribed (${c.transcript_source})` });
   steps.push(c.ticket
-    ? { state: 'done', text: `Ticket ${c.ticket.id} opened` + (c.ticket.simulated ? ' (simulated)' : '') }
+    ? { state: 'done', text: `Ticket ${c.ticket.id} opened` }
     : { state: running ? 'active' : 'pending', text: 'Opening a ticket' });
   const read = Boolean(f.coverage);
-  steps.push(read
+  const reused = c.verified_from;
+  steps.push(reused
+    ? { state: 'done', text: `Policy ${f.policy_id || ''} was checked in the legacy system ${reused.seconds_ago}s ago on ${reused.call_id} (${f.coverage}, estimate ${f.estimate_state}), so it was not checked again` }
+    : read
     ? { state: 'done', text: `Policy ${f.policy_id || ''} checked in the legacy system: ${f.coverage}, estimate ${f.estimate_state}` }
     : { state: running && c.ticket ? 'active' : 'pending', text: 'H is reading the policy in the legacy system' });
   if (c.critical) {
@@ -307,7 +310,7 @@ function render(S) {
   $('verdict').innerHTML = v ? `<div class="verdict ${v[0]}">${esc(v[1])}</div>` : '';
   const reply = c.outcome && c.status === 'done' ? c.outcome.customer_response : '';
   $('replyText').textContent = reply || ''; $('reply').hidden = !reply;
-  if (mode === 'in_call' && (c.status === 'done' || c.status === 'human_review')) setMode('idle');
+  if (mode === 'in_call' && ['done', 'human_review', 'learning'].includes(c.status)) setMode('idle');   // "learning": she has saved, the line is free
 }
 
 async function poll() {

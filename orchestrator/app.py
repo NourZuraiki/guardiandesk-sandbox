@@ -152,15 +152,36 @@ def _fallback_draft(facts: dict) -> str:
     )
 
 
+VERIFIED_TTL_S = float(os.environ.get("PORTAL_CHECK_TTL_S", "600"))  # 0 = check the portal on every call
+_verified: dict[str, dict] = {}  # policy number -> the last successful portal check: {"at", "call_id", "facts"}
+
+
+def _recent_check(policy: str | None) -> dict | None:
+    """The last portal check of this policy, if it is recent enough to rely on.
+
+    A second call about a policy H read a minute ago does not need the portal read again. Critical
+    cases are never reused: they go through the portal and a human every time.
+    """
+    entry = _verified.get(policy or "")
+    if not entry or VERIFIED_TTL_S <= 0 or time.time() - entry["at"] > VERIFIED_TTL_S:
+        return None
+    return None if store.critical_reason(entry["facts"]) else entry
+
+
+def _remember_check(call_id: str, case: dict) -> None:
+    """Note that H has just read this policy in the portal, for the next call about it."""
+    if case.get("critical") or not case["facts"].get("coverage"):
+        return
+    _verified[case["spoken_policy"]] = {
+        "at": case.get("checked_at") or time.time(),
+        "call_id": call_id,
+        "facts": {k: case["facts"].get(k, "") for k in (*store.FACT_KEYS, "policyholder", "rider_code", "rider_excerpt")},
+    }
+
+
 def _run(call_id: str) -> None:
     case = CASES[call_id]
-
-    def create_ticket(cid: str, summary: str) -> str:
-        t = tickets.create(call_id, summary, case["transcript"])
-        if case["ticket"] is None:
-            _event(case, f"H created ticket {t['id']}" + (" (simulated, Zendesk not configured)" if t["simulated"] else ""), "tool")
-        case["ticket"] = t
-        return t["id"]
+    began = time.time()
 
     def recall(case_type: str, coverage: str, estimate_state: str) -> dict:
         facts = {
@@ -169,6 +190,8 @@ def _run(call_id: str) -> None:
             "estimate_state": estimate_state.strip().lower(),
         }
         case["facts"].update(facts)
+        if case.get("verified_from") is None:  # H has just read these facts off the portal
+            case["checked_at"] = time.time()
         critical = store.critical_reason(facts)
         if critical:
             case["critical"] = critical
@@ -254,10 +277,18 @@ def _run(call_id: str) -> None:
                 "Answer now with handled_by='coordinator_handoff'."
             )
         else:
-            result["instruction"] = (
-                f"Call save_procedure once: conditions equal to this case's verified facts, action '{chosen}'. "
-                "Then answer with handled_by='coordinator_handoff'."
-            )
+            # File the procedure the moment she saves: her choice plus the facts H verified. Memory starts
+            # writing at once, so the next call does not wait for H to get round to it.
+            filed = save({"when": {k: case["facts"].get(k) for k in store.FACT_KEYS}, "action": chosen, "description": ""})
+            _remember_check(call_id, case)
+            if filed.get("saved"):
+                result["rule_id"] = filed["rule_id"]
+                result["instruction"] = (
+                    f"The procedure is saved as {filed['rule_id']}. Do not call save_procedure. "
+                    f"Answer now with handled_by='coordinator_handoff' and rule_id='{filed['rule_id']}'."
+                )
+            else:
+                result["instruction"] = "Answer now with handled_by='coordinator_handoff'."
         return result
 
     def on_memory(rule_id: str, result: dict) -> None:
@@ -291,12 +322,62 @@ def _run(call_id: str) -> None:
         case["session_id"], case["agent_view_url"] = sid, url
         _event(case, f"H session {sid[:8]} started in the legacy portal", "h")
 
+    def conclude(out: dict, how: str) -> None:
+        """Close the case from what actually happened (the tool calls), not from what H says happened."""
+        chosen = next((a["action"] for a in case["actions"] if a["kind"] == "choice"), None)
+        coordinator_saved = any(a["kind"] == "save" for a in case["actions"])
+        if case["rule_used"] and not case["handoffs"]:
+            path, action = "learned_procedure", case["rule_action"]
+        elif case["handoffs"] and coordinator_saved:
+            path, action = "coordinator_handoff", chosen
+        else:
+            _human_review(case, "no_decision", "H finished without a recalled procedure or a coordinator decision.")
+            return
+        out.update(
+            handled_by=path,
+            action=action,
+            rule_id=case["rule_used"] or case["rule_saved"] or "",
+            customer_response=store.REPLIES[action],  # fixed wording: never claims anything was sent
+        )
+        if action in store.NEEDS_DRAFT:
+            out["draft_request"] = out.get("draft_request") or _fallback_draft(case["facts"])
+            tickets.add_internal_note(call_id, "UNSENT DRAFT (needs coordinator approval)\n\n" + out["draft_request"])
+        else:
+            out["draft_request"] = ""
+        case["status"] = "done"
+        _event(case, f"{how} ({path.replace('_', ' ')})", "h")
+
     try:
+        ticket = tickets.create(call_id, f"Assistance call about policy {case['spoken_policy']}", case["transcript"])
+        case["ticket"] = ticket
+        _event(case, f"Ticket {ticket['id']} opened", "tool")
+
+        # A policy H read in the portal a few minutes ago is not read again: go straight to memory.
+        recent = _recent_check(case["spoken_policy"])
+        wanted = {k: recent["facts"][k] for k in store.FACT_KEYS} if recent else None
+        if recent and any(r["when"] == wanted for r in store.all_rules()):
+            age = int(time.time() - recent["at"])
+            facts = recent["facts"]
+            _event(case, f"Policy {case['spoken_policy']} was checked in the policy system {age}s ago on {recent['call_id']}, so H did not check it again", "h")
+            case["verified_from"] = {"call_id": recent["call_id"], "seconds_ago": age}
+            case["facts"].update({k: v for k, v in facts.items() if v}, policy_id=case["spoken_policy"])
+            if recall(*(facts[k] for k in store.FACT_KEYS)).get("found"):
+                out = {
+                    "policy_found": True, "policy_id": case["spoken_policy"], "policyholder": facts.get("policyholder", ""),
+                    **{k: facts[k] for k in store.FACT_KEYS},
+                    "rider_code": facts.get("rider_code", ""), "rider_excerpt": facts.get("rider_excerpt", ""),
+                    "ticket_id": ticket["id"], "draft_request": "",
+                }
+                case["outcome"] = out
+                case["meta"] = {"seconds": round(time.time() - began, 1), "status": "portal check reused", "session_id": None, "agent_view_url": None, "error": None}
+                conclude(out, f"Answered in {case['meta']['seconds']}s with no H session")
+                return
+            case["verified_from"] = None  # memory did not return it after all: read the portal as usual
+
         outcome, meta = run_call(
             call_id=call_id,
             transcript=case["transcript"],
             policy_id=case["spoken_policy"],
-            create_ticket=create_ticket,
             recall_procedure=recall,
             hand_off=hand_off,
             save_procedure=save,
@@ -323,29 +404,10 @@ def _run(call_id: str) -> None:
             )
             return
 
-        # What happened is read from the tool calls, not from what H says happened.
-        chosen = next((a["action"] for a in case["actions"] if a["kind"] == "choice"), None)
-        coordinator_saved = any(a["kind"] == "save" for a in case["actions"])
-        if case["rule_used"] and not case["handoffs"]:
-            path, action = "learned_procedure", case["rule_action"]
-        elif case["handoffs"] and coordinator_saved:
-            path, action = "coordinator_handoff", chosen
-        else:
-            _human_review(case, "no_decision", "H finished without a recalled procedure or a coordinator decision.")
-            return
-        out.update(
-            handled_by=path,
-            action=action,
-            rule_id=case["rule_used"] or case["rule_saved"] or "",
-            customer_response=store.REPLIES[action],  # fixed wording: never claims anything was sent
-        )
-        if action in store.NEEDS_DRAFT:
-            out["draft_request"] = out.get("draft_request") or _fallback_draft(case["facts"])
-            tickets.add_internal_note(call_id, "UNSENT DRAFT (needs coordinator approval)\n\n" + out["draft_request"])
-        else:
-            out["draft_request"] = ""
-        case["status"] = "done"
-        _event(case, f"H finished in {meta['seconds']}s ({path.replace('_', ' ')})", "h")
+        out["ticket_id"] = ticket["id"]
+        conclude(out, f"H finished in {meta['seconds']}s")
+        if case["status"] == "done":
+            _remember_check(call_id, case)
     except Exception as exc:  # the demo must degrade to a human, never crash
         case["error"] = f"{type(exc).__name__}: {exc}"[:300]
         _human_review(case, "error", case["error"])
@@ -395,6 +457,8 @@ def new_call(body: NewCall) -> dict:
             "rule_action": None,
             "rule_saved": None,
             "spoken_policy": _spoken_policy(transcript),  # read from the transcript by the app
+            "verified_from": None,  # set when a recent portal check was reused: {"call_id", "seconds_ago"}
+            "checked_at": None,  # when H reported what it read in the portal on this call
             "critical": None,  # why this case always needs a human, if it does
             "incident": None,  # raised for a critical case: {"reference", "title", "simulated", "url", "error", "at"}
             "stop": None,      # why H stopped for a human: {"reason", "text"}
@@ -517,6 +581,7 @@ def reset() -> dict:
     _waiters.clear()
     tickets.reset()
     incidents.reset()
+    _verified.clear()
     _call_seq = 0
     return {"ok": True, "memory_error": store.clear()}
 

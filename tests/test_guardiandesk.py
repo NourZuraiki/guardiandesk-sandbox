@@ -35,17 +35,20 @@ def outcome(handled_by, coverage="covered", estimate="missing", found=True, draf
 
 
 class Base(unittest.TestCase):
+    PORTAL_CHECK_TTL_S = 0  # these tests exercise the H path on every call; ReusingAPortalCheck turns reuse on
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         for target, value in ((store, {"DATA": Path(self.tmp.name), "RULES": Path(self.tmp.name) / "rules.json"}),
-                              (app, {"HANDOFF_TIMEOUT_S": 5, "_call_seq": 0})):
+                              (app, {"HANDOFF_TIMEOUT_S": 5, "_call_seq": 0, "VERIFIED_TTL_S": self.PORTAL_CHECK_TTL_S})):
             for name, v in value.items():
                 patcher = mock.patch.object(target, name, v)
                 patcher.start()
                 self.addCleanup(patcher.stop)
         app.CASES.clear()
         app._waiters.clear()
+        app._verified.clear()
         tickets.reset()
         incidents.reset()
         self.log = {}
@@ -67,8 +70,6 @@ class Base(unittest.TestCase):
         return case
 
     def first_call(self, kw):
-        kw["create_ticket"]("c", "summary")
-        kw["create_ticket"]("c", "summary")  # H may repeat a tool call
         self.log["recall"] = kw["recall_procedure"]("Hospital Admission", "covered", "missing")
         self.log["handoff"] = h = kw["hand_off"](dict(FACTS, coverage="covered", estimate_state="missing"))
         kw["hand_off"](dict(FACTS, coverage="covered", estimate_state="missing"))
@@ -76,7 +77,6 @@ class Base(unittest.TestCase):
         return outcome("learned_procedure")  # H mislabels what it did
 
     def second_call(self, kw):
-        kw["create_ticket"]("c", "summary")
         self.log["recall"] = kw["recall_procedure"]("hospital_admission", "covered", "missing")
         self.log["handoff"] = kw["hand_off"](dict(FACTS, coverage="covered", estimate_state="missing"))  # tries to stop anyway
         return outcome("coordinator_handoff", draft="Dear Billing Desk, please send an estimate.")
@@ -94,7 +94,9 @@ class WhenTheAgentStops(Base):
         self.assertEqual((c["status"], c["handoffs"], c["rule_saved"], c["stop"]["reason"]),
                          ("done", 1, "R-001", "no_learned_procedure"))
         self.assertFalse(self.log["recall"]["found"])
-        self.assertIn("save_procedure once", self.log["handoff"]["instruction"])
+        self.assertEqual(self.log["handoff"]["rule_id"], "R-001")  # filed the moment she saves, before H is told
+        self.assertIn("Do not call save_procedure", self.log["handoff"]["instruction"])
+        self.assertEqual(self.log["save"]["note"], "already saved")  # H filing it again changes nothing
         # the outcome is read from the tool calls, not from H's label
         self.assertEqual((c["outcome"]["handled_by"], c["outcome"]["action"]), ("coordinator_handoff", "request_written_estimate"))
         self.assertEqual(c["outcome"]["customer_response"], store.REPLIES["request_written_estimate"])
@@ -253,6 +255,70 @@ class WhenTheAgentStops(Base):
         self.assertEqual(sorted(state["prompts"]["why"]), sorted(store.ACTIONS))  # a spoken question for every choice
         for field in ("status", "handoffs", "stop", "memory", "rule_saved", "rule_used", "facts", "actions", "outcome", "events"):
             self.assertIn(field, c)
+
+
+class ReusingAPortalCheck(Base):
+    """A second call about a policy H read minutes ago goes straight to memory, and says so."""
+
+    PORTAL_CHECK_TTL_S = 600
+
+    def no_h(self, **kw):
+        self.fail("H should not have been started")
+
+    def place(self, policy="UK-88412"):
+        call_id = app.new_call(app.NewCall(policy=policy))["call_id"]
+        case = app.CASES[call_id]
+        deadline = time.time() + 5
+        while case["status"] == "running" and time.time() < deadline:
+            time.sleep(0.02)
+        return case
+
+    def test_second_call_on_the_same_policy_skips_the_portal(self):
+        first = self.run_call(self.first_call, "request_written_estimate")
+        with mock.patch.object(app, "run_call", self.no_h):
+            c = self.place()
+        self.assertEqual((c["status"], c["handoffs"], c["rule_used"]), ("done", 0, "R-001"))
+        self.assertEqual(c["verified_from"]["call_id"], first["call_id"])
+        self.assertEqual((c["outcome"]["handled_by"], c["outcome"]["action"]), ("learned_procedure", "request_written_estimate"))
+        self.assertEqual(c["outcome"]["customer_response"], store.REPLIES["request_written_estimate"])
+        self.assertIn("UK-88412", c["outcome"]["draft_request"])
+        self.assertIsNone(c["session_id"])
+        self.assertEqual(c["ticket"]["id"], "SIM-0002")  # every call still gets its own ticket
+        said = " ".join(e["text"] for e in c["events"])
+        self.assertIn("so H did not check it again", said)  # the screen says the portal check was reused
+        self.assertIn("with no H session", said)
+
+    def test_a_different_policy_or_an_old_check_goes_through_h(self):
+        self.run_call(self.first_call, "request_written_estimate")
+        started = []
+
+        def h(**kw):
+            started.append(kw["policy_id"])
+            kw["recall_procedure"]("hospital_admission", "covered", "missing")
+            return outcome("learned_procedure"), {"seconds": 1.0, "status": "idle"}
+
+        with mock.patch.object(app, "run_call", h):
+            app._verified["UK-88412"]["at"] -= 3600  # the check is an hour old
+            self.place()
+            self.assertEqual(started, ["UK-88412"])
+            self.place("UK-99204")  # never checked
+            self.assertEqual(started, ["UK-88412", "UK-99204"])
+
+    def test_without_a_learned_procedure_the_portal_is_read_as_usual(self):
+        self.run_call(self.first_call, "request_written_estimate")
+        store._write([])  # the portal check is recent, but nothing is on file to apply
+        started = []
+        with mock.patch.object(app, "run_call", lambda **kw: (started.append(1), (None, {"status": "failed", "seconds": 1}))[1]):
+            c = self.place()
+        self.assertEqual((started, c["verified_from"]), ([1], None))
+
+    def test_critical_cases_are_never_reused_and_reset_forgets_checks(self):
+        self.run_call(self.critical_call, "refer_for_review")
+        self.assertEqual(app._verified, {})
+        self.run_call(self.first_call, "request_written_estimate")
+        self.assertIn("UK-88412", app._verified)
+        app.reset()
+        self.assertEqual(app._verified, {})
 
 
 class WhatMemoryMayApply(Base):

@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
+from urllib.parse import quote
 from typing import Callable, Literal, Optional
 
 from pydantic import BaseModel, Field
@@ -62,19 +63,19 @@ The caller's policy number is {policy_id}. Work on that policy and no other.
 
 Do these steps in order. Use only what you read on screen; never guess.
 
-1. Call the tool create_ticket once with the call ID and a one-line summary.
-2. In the browser (Wrenfield Mutual policy system, already open): if a maintenance
-   popup is showing press OK. Type {policy_id} into the search box and press
-   Search. If that policy is not found, stop and answer with policy_found=false
-   and handled_by="human_review". Never open a different policy, including any
-   demo record the page suggests. Write the policy number as {policy_id} everywhere.
-3. Read the Summary tab: policyholder, the "Open assistance case" box, and its
+1. The browser shows the Wrenfield Mutual policy system, already opened on policy
+   {policy_id}: check the record header shows {policy_id}. If no policy record is
+   open, type {policy_id} into the search box and press Search. If that policy is
+   not found, stop and answer with policy_found=false and
+   handled_by="human_review". Never open a different policy, including any demo
+   record the page suggests. Write the policy number as {policy_id} everywhere.
+2. Read the Summary tab: policyholder, the "Open assistance case" box, and its
    "Cost estimate" line. "NOT RECEIVED" means estimate_state is "missing".
-4. Click the tab "Exclusions & Riders" and read the riders. If Rider 4B is marked
+3. Click the tab "Exclusions & Riders" and read the riders. If Rider 4B is marked
    as an exclusion that applies to this policyholder, coverage is "excluded" and
    the deciding rider is 4B. Otherwise coverage is "covered" and the deciding
    rider is 8B. Copy the deciding rider's text exactly.
-5. Call recall_procedure with case_type, coverage and estimate_state. Its result
+4. Call recall_procedure with case_type, coverage and estimate_state. Its result
    has an "instruction": do exactly what it says.
    - found=true: a learned procedure applies. Do NOT call hand_off_to_coordinator.
      handled_by="learned_procedure".
@@ -82,11 +83,11 @@ Do these steps in order. Use only what you read on screen; never guess.
      facts and the exact rider text. It waits for the coordinator, then returns
      what she did and a new "instruction" that says whether to call
      save_procedure. Follow it. handled_by="coordinator_handoff".
-6. If a tool result said draft_request_needed=true, write draft_request: a short
+5. If a tool result said draft_request_needed=true, write draft_request: a short
    letter to the hospital billing desk asking for an itemised written cost
    estimate, quoting the case reference from Summary. Otherwise leave it empty.
    It is a draft only. Nothing is sent: a human approves all outreach.
-7. Answer, filling ticket_id and rule_id. Do not press Validate, Transmit or any
+6. Answer, filling rule_id. Do not press Validate, Transmit or any
    payment button, and never enter a PIN.
 """
 
@@ -96,7 +97,6 @@ def run_call(
     call_id: str,
     transcript: str,
     policy_id: str,
-    create_ticket: Callable[[str, str], str],
     recall_procedure: Callable[[str, str, str], dict],
     hand_off: Callable[[dict], dict],
     save_procedure: Callable[[dict], dict],
@@ -106,11 +106,6 @@ def run_call(
     """Run one call through H. Returns (outcome, meta)."""
     _load_key()
     client = Client()
-
-    @tool(name="create_ticket")
-    def _create_ticket(call_id: str, summary: str) -> str:
-        """Create the Zendesk ticket for this call. Returns the ticket ID. Call once."""
-        return create_ticket(call_id, summary)
 
     @tool(name="recall_procedure")
     def _recall(case_type: str, coverage: str, estimate_state: str) -> dict:
@@ -168,8 +163,10 @@ def run_call(
         agent=AGENT,
         messages=PROMPT.format(call_id=call_id, transcript=transcript.strip(), policy_id=policy_id),
         answer_schema=CallOutcome,
-        tools=[_create_ticket, _recall, _hand_off, _save],
-        overrides={"agent.environments[kind=web].start_url": PORTAL_URL},
+        tools=[_recall, _hand_off, _save],
+        # Open straight onto the caller's record: the app already knows the policy number, so H does not
+        # spend steps on the maintenance pop-up and the search box.
+        overrides={"agent.environments[kind=web].start_url": f"{PORTAL_URL}?policy={quote(policy_id)}&nomodal=1"},
         max_time_s=max_time_s,
     )
     view_url = None

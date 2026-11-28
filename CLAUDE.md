@@ -13,9 +13,15 @@
 
 GuardianDesk is a travel insurer's assistance desk working through a 20-year-old policy system that has no API. Pitch line: "GuardianDesk learns how experienced coordinators handle tricky cases by watching them work. On the next matching call, it already knows what to do."
 
-**Demo, in two parts.**
-1. **First call: it does not know, so it asks.** A fictional caller says they have been admitted to hospital and gives policy UK-88412. ElevenLabs Scribe transcribes the audio (a staged recording or a live microphone capture). H creates a Zendesk ticket through a tool, searches the legacy portal in the browser and reads Summary and Exclusions & Riders: covered, estimate missing, Rider 8B. It asks Cognee for a learned procedure and finds none, so it stops for the coordinator. She opens the rider evidence, chooses "Request written estimate" and clicks Save draft. Those named actions go back to H, which proposes a procedure; the app validates it against what she did and writes it to Cognee.
-2. **Second call, same question: it knows.** A fresh call, ticket and H session. H verifies the policy again, recalls the procedure from Cognee, and the operator's reply and an unsent estimate request are ready with zero handoffs. Show the two calls side by side: 1 handoff against 0, and the procedure text Cognee returned.
+**Demo, in two parts.** Built to run in under two minutes (measured 1:40 on 28 November).
+1. **First call: it does not know, so it asks.** A fictional caller says they have been admitted to hospital and gives policy UK-88412. ElevenLabs Scribe transcribes the audio (a staged recording or a live microphone capture). The app reads the policy number from the transcript and opens the ticket. H's browser opens directly on that policy record in the legacy portal and reads Summary and Exclusions & Riders: covered, estimate missing, Rider 8B. H asks Cognee for a learned procedure and finds none, so it stops for the coordinator. She works in the portal while GuardianDesk notes her steps, chooses "Request written estimate", says why when asked, and clicks Save draft. The app files the procedure from her choice and the verified facts the moment she saves, and writes it to Cognee.
+2. **Second call, same question: it knows.** A fresh call and ticket. H read this policy in the portal less than ten minutes ago, so the app does not send H back to it: it goes straight to Cognee, recalls the procedure and her reason, and the operator's reply and an unsent estimate request are ready in about five seconds with zero handoffs. The screen says the portal check was reused. Show the two calls side by side: 1 handoff against 0.
+
+**What was cut for speed, and must be said plainly if asked.**
+- H does not dismiss the maintenance pop-up or type the policy number: its browser is opened on the caller's record.
+- The app opens the ticket; H has no ticket tool.
+- The app files the procedure when she saves. H is told it is saved and does not propose one.
+- A second call on a policy H checked in the last ten minutes (`PORTAL_CHECK_TTL_S`, 0 to switch off) skips the portal. A different policy, an older check, or a critical case always goes through H.
 
 ### Planned demo extension — anticipate a hospital deposit
 
@@ -104,7 +110,8 @@ Run: `.venv/bin/uvicorn orchestrator.app:app --port 8000`, then open `http://loc
 
 ## Measured
 
-- One call through H takes about 70 to 90 seconds: roughly 30 seconds before the first tool call, then the portal lookup. Start the live call before you start talking.
+- H needs about 50 seconds to reach the coordinator stop: about 25 seconds for its cloud browser to start, then five steps of about 4 seconds each (read, open Exclusions & Riders, scroll, ask memory, hand off). A pre-started browser session would remove most of the first 25 seconds; it is not built.
+- The whole two-call demo measured 1:40 on 28 November, with a 24-second coordinator step and 9 seconds of speech per call. The second call answered in 5 seconds.
 - Cognee 1.6.11: writing a procedure takes 12 to 25 seconds (in the background; a recall issued meanwhile waits for it), recalling it 0.3 seconds, and memory survives an app restart. Importing Cognee takes about 7 seconds the first time.
 - Cognee loads the repo's `.env` itself and its stores live in `data/cognee/`. Two processes must not use that folder at once.
 - `~/.config/hai/.env` stores the key in single quotes; strip them when reading it.
